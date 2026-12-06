@@ -8,7 +8,7 @@ import (
 )
 
 func TestLinkProbeReportsTheRoundTripToThePeer(t *testing.T) {
-	peer := tests.Server(t, nil)
+	peer, _ := tests.Server(t, nil)
 	client := tests.New(t)
 
 	client.Command("link:probe --peer " + "ws" + strings.TrimPrefix(peer.URL, "http") + "/link --pings 5").
@@ -18,7 +18,7 @@ func TestLinkProbeReportsTheRoundTripToThePeer(t *testing.T) {
 }
 
 func TestLinkProbeFailsWhenThePeerRefusesTheSecret(t *testing.T) {
-	peer := tests.Server(t, map[string]string{"ARENA_LINK_SECRET": "another-secret"})
+	peer, _ := tests.Server(t, map[string]string{"ARENA_LINK_SECRET": "another-secret"})
 	client := tests.New(t)
 
 	client.Command("link:probe --peer " + "ws" + strings.TrimPrefix(peer.URL, "http") + "/link --pings 1").

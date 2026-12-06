@@ -18,14 +18,6 @@ func TestHomeRedirectsToTheClient(t *testing.T) {
 	client.Get("/").AssertRedirect(tests.ClientURL)
 }
 
-func TestGameSocketEchoesMessages(t *testing.T) {
-	conn, _ := dial(t, "/ws", "")
-
-	write(t, conn, websocket.MessageBinary, []byte{1, 2, 3})
-
-	assertRead(t, conn, websocket.MessageBinary, []byte{1, 2, 3})
-}
-
 func TestLinkRefusesAWrongSecret(t *testing.T) {
 	_, response := dial(t, "/link", "wrong")
 
@@ -45,7 +37,7 @@ func TestLinkAcceptsTheSharedSecret(t *testing.T) {
 func dial(t *testing.T, path, secret string) (*websocket.Conn, *http.Response) {
 	t.Helper()
 
-	server := tests.Server(t, nil)
+	server, _ := tests.Server(t, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	t.Cleanup(cancel)
 

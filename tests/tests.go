@@ -40,7 +40,7 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 
 // Server runs the application on a real listener, for clients such as
 // WebSockets that need a connection the test client can't provide.
-func Server(t testing.TB, overrides map[string]string) *httptest.Server {
+func Server(t testing.TB, overrides map[string]string) (*httptest.Server, *laravel.App) {
 	t.Helper()
 
 	vars := maps.Clone(env)
@@ -63,5 +63,5 @@ func Server(t testing.TB, overrides map[string]string) *httptest.Server {
 		_ = app.Close()
 	})
 
-	return server
+	return server, app
 }
