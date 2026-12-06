@@ -138,7 +138,9 @@ func (a *Arena) tally(m *Meter) (Scores, Stats) {
 		top = append(top, Leader{Name: p.Name, Faction: FactionCrustaceanz, Score: p.Score, Bot: p.Bot})
 	}
 
-	slices.SortStableFunc(top, func(x, y Leader) int { return cmp.Compare(y.Score, x.Score) })
+	slices.SortFunc(top, func(x, y Leader) int {
+		return cmp.Or(cmp.Compare(y.Score, x.Score), cmp.Compare(x.Faction, y.Faction), cmp.Compare(x.Name, y.Name))
+	})
 	factions := map[Faction]FactionScore{FactionGopherz: ours, FactionCrustaceanz: theirs}
 	stats := Stats{LinkUp: a.linked(), Factions: factions, Meters: map[Faction]Meter{FactionGopherz: *m}}
 	if a.peer.meter != nil {

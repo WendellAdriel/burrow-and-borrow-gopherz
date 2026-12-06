@@ -52,7 +52,7 @@ var ErrFull = errors.New("arena: full")
 
 // Config sizes the arena.
 type Config struct {
-	// BotsPerSide is the headcount bots keep Gopherz at; each human replaces one bot.
+	// BotsPerSide is the headcount bots keep Gopherz at. Humans on either side push it higher.
 	BotsPerSide int
 	// MaxPlayers caps the humans connected at once.
 	MaxPlayers int
@@ -91,7 +91,7 @@ type bullet struct {
 	traveled    float64
 }
 
-// powerUp is a spot this server owns: Gopherz owns the even IDs.
+// powerUp is a power-up spot on the map. Gopherz owns the even IDs and Crustaceanz the odd ones.
 type powerUp struct {
 	id        uint8
 	kind      uint8
@@ -157,11 +157,14 @@ func (a *Arena) Leave(p *Fighter) {
 	a.humans.Add(-1)
 }
 
-// Close stops every bot goroutine and every player's stream.
+// Close stops every bot goroutine, every player's stream, and the link.
 func (a *Arena) Close() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	if a.peer.session != nil {
+		a.peer.session.close()
+	}
 	for _, p := range a.players {
 		if !p.Bot {
 			a.humans.Add(-1)
@@ -346,11 +349,9 @@ func (a *Arena) target(b bullet, dx, dy, stop float64) *Fighter {
 	return victim
 }
 
-// hit damages one of our Gophers and tells the shooter's server, which awards the points. A
-// shooter on this server, only possible in tests, scores here.
+// hit damages one of our Gophers and tells the shooter's server, which awards the points.
 func (a *Arena) hit(b bullet, victim *Fighter) {
 	victim.hp = max(victim.hp-bulletDamage, 0)
-	a.award(b.shooter, hitPoints)
 	a.emit(Event{Type: EventHit, BulletID: b.id, ShooterID: b.shooter, VictimID: victim.ID})
 	if victim.hp > 0 {
 		return
@@ -359,7 +360,6 @@ func (a *Arena) hit(b bullet, victim *Fighter) {
 	victim.alive = false
 	victim.respawnAt = a.now + respawnDelay
 	victim.killer, victim.killerFaction = a.nameOf(b.shooter), factionName(b.faction)
-	a.award(b.shooter, killPoints)
 	a.emit(Event{Type: EventKill, ShooterID: b.shooter, VictimID: victim.ID})
 }
 

@@ -334,25 +334,3 @@ func TestHoldingFireThroughDeathDoesNotBurstOnRespawn(t *testing.T) {
 		t.Fatalf("%d shots in the first second after respawn, want 4", shots)
 	}
 }
-
-func TestShootersEarnAPointPerHitAndTenPerKill(t *testing.T) {
-	a := newArena(t, 0)
-	shooter := join(t, a, 1500, 1600)
-	victim := join(t, a, 1700, 1600)
-	victim.ID |= CrustaceanBit
-	a.mu.Lock()
-	delete(a.players, victim.ID&^CrustaceanBit)
-	a.players[victim.ID] = victim
-	victim.protectedUntil = 0
-	a.mu.Unlock()
-	shooter.SetInput(Input{Fire: true})
-
-	run(a, 1.2)
-
-	if victim.alive {
-		t.Fatalf("victim alive with %d hp after five shots", victim.hp)
-	}
-	if shooter.score != 5*hitPoints+killPoints {
-		t.Fatalf("score %d after a kill, want %d", shooter.score, 5*hitPoints+killPoints)
-	}
-}
