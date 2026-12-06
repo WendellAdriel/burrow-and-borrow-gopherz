@@ -1,0 +1,42 @@
+name: Checks
+
+on:
+    push:
+    pull_request:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    quality:
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+              with:
+                  go-version-file: go.mod
+            - name: Install pinned quality tools
+              working-directory: ${{ runner.temp }}
+              shell: bash
+              env:
+                  GOVULNCHECK_VERSION: v1.9.0
+                  GOHAWK_VERSION: v0.7.2
+              run: |
+                  version="$(cat "$GITHUB_WORKSPACE/.golangci-lint-version")"
+                  archive="golangci-lint-${version}-linux-amd64.tar.gz"
+                  base="https://github.com/golangci/golangci-lint/releases/download/v${version}"
+                  curl --fail --silent --show-error --location --output "$archive" "$base/$archive"
+                  curl --fail --silent --show-error --location --output checksums.txt "$base/golangci-lint-${version}-checksums.txt"
+                  grep "  $archive$" checksums.txt | sha256sum --check --strict
+                  tar -xzf "$archive"
+                  echo "$RUNNER_TEMP/golangci-lint-${version}-linux-amd64" >> "$GITHUB_PATH"
+                  GOBIN="$RUNNER_TEMP/go-tools" go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION"
+                  GOBIN="$RUNNER_TEMP/go-tools" go install "github.com/kojah/gohawk@$GOHAWK_VERSION"
+                  echo "$RUNNER_TEMP/go-tools" >> "$GITHUB_PATH"
+            - run: golangci-lint version
+            - run: make check
+            - run: make test-race

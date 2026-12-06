@@ -1,0 +1,30 @@
+version: '2'
+
+run:
+    timeout: 5m
+
+linters:
+    default: none
+    enable:
+        - govet
+        - staticcheck
+        - errcheck
+        - ineffassign
+        - unused
+        - gosec
+    settings:
+        gosec:
+            excludes:
+                # Game randomness (spawns, hues, bot wandering) isn't security sensitive.
+                - G404
+
+formatters:
+    enable:
+        - goimports
+    settings:
+        goimports:
+            local-prefixes:
+                - app
+    exclusions:
+        paths:
+            - node_modules
