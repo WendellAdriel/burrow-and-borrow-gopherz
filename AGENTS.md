@@ -1,30 +1,19 @@
 # Laravel for Go Application
 
-This is a full-stack Laravel for Go application with an Inertia + React + TypeScript + Tailwind frontend.
+This is the Gopherz game server for Burrow & Borrow, a Laravel for Go application with no frontend. The Burrow & Borrow client (`WendellAdriel/burrow-and-borrow`) hosts the landing page and the game, and connects here over WebSockets. This server links to the Crustaceanz server (`WendellAdriel/burrow-and-borrow-crustaceanz`) so both factions share one arena.
 
 ## Project Layout
 
-- `bootstrap/app.go` — Application options (`bootstrap.Options()`), routes, middleware, database drivers, migrations, seeders, commands, schedule, listeners, jobs, and services.
-- `routes/` — Route definitions (`web.go`, `api.go`, `channels.go`).
+- `bootstrap/app.go` — Application options (`bootstrap.Options()`): routes and services.
+- `routes/web.go` — The bare routes: `/` redirects to the client, `/ws` serves players, `/link` serves the Crustaceanz server.
 - `handlers/` — Request handler packages organized by resource.
-- `models/` — Database models (and `CurrentUser`).
 - `services/` — Application services built in `services.New` and accessed via `services.From(ctx)`.
-- `commands/` — Console commands and scheduled tasks.
-- `jobs/` — Queued jobs.
-- `events/` & `listeners/` — Application events and listeners.
-- `database/` — Migrations, seeders, and factories.
-- `resources/js/pages/` — Inertia React page components.
-- `tests/feature/` — Feature and direct component tests using `tests.New(t)`.
+- `tests/feature/` — Feature tests using `tests.New(t)`, and WebSocket tests against `tests.Server(t, overrides)`.
 
 ## Commands
 
-- Run tests: `go test ./...` (filter by name, e.g. `go test ./tests/feature -run Posts`)
-- Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `go run . <command>` if the `laravel` CLI is not installed
-- Vet Go: `go vet ./...`
-- Format Go: `gofmt -w .`
-- Typecheck frontend: `npm run types:check`
-- Lint/format frontend: `npm run check` / `npm run check:fix`
-- Build frontend assets: `npm run build` (or `npm run build:ssr` for SSR)
+- Run every check CI runs: `make check` (golangci-lint fmt and run, gohawk, `go mod verify`, tests, govulncheck); `make test-race` runs the tests with the race detector
+- Run tests: `go test ./...` (filter by name, e.g. `go test ./tests/feature -run Link`)
 
 ## Conventions
 
