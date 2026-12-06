@@ -2,6 +2,14 @@ package arena
 
 // Text messages from protocol/PROTOCOL.md. Type holds the message's "type" field.
 
+// Faction is a faction's name on the wire.
+type Faction string
+
+const (
+	FactionGopherz     Faction = "gopherz"
+	FactionCrustaceanz Faction = "crustaceanz"
+)
+
 // Join is the first message a client sends.
 type Join struct {
 	Type string `json:"type"`
@@ -9,17 +17,17 @@ type Join struct {
 }
 
 type Welcome struct {
-	Type     string `json:"type"`
-	Protocol int    `json:"protocol"`
-	ID       uint32 `json:"id"`
-	Faction  string `json:"faction"`
-	Name     string `json:"name"`
+	Type     string  `json:"type"`
+	Protocol int     `json:"protocol"`
+	ID       uint32  `json:"id"`
+	Faction  Faction `json:"faction"`
+	Name     string  `json:"name"`
 }
 
 type Death struct {
-	Type          string `json:"type"`
-	Killer        string `json:"killer"`
-	KillerFaction string `json:"killerFaction"`
+	Type          string  `json:"type"`
+	Killer        string  `json:"killer"`
+	KillerFaction Faction `json:"killerFaction"`
 }
 
 type FactionScore struct {
@@ -29,16 +37,16 @@ type FactionScore struct {
 }
 
 type Leader struct {
-	Name    string `json:"name"`
-	Faction string `json:"faction"`
-	Score   uint32 `json:"score"`
-	Bot     bool   `json:"bot"`
+	Name    string  `json:"name"`
+	Faction Faction `json:"faction"`
+	Score   uint32  `json:"score"`
+	Bot     bool    `json:"bot"`
 }
 
 type Scores struct {
-	Type     string                  `json:"type"`
-	Factions map[string]FactionScore `json:"factions"`
-	Top      []Leader                `json:"top"`
+	Type     string                   `json:"type"`
+	Factions map[Faction]FactionScore `json:"factions"`
+	Top      []Leader                 `json:"top"`
 }
 
 // Meter is one server's live numbers. Tasks counts goroutines here and Tokio tasks on Crustaceanz.
@@ -62,9 +70,9 @@ type MeterMessage struct {
 
 // Hello opens the link in both directions.
 type Hello struct {
-	Type     string `json:"type"`
-	Protocol int    `json:"protocol"`
-	Faction  string `json:"faction"`
+	Type     string  `json:"type"`
+	Protocol int     `json:"protocol"`
+	Faction  Faction `json:"faction"`
 }
 
 type LinkScore struct {

@@ -2,6 +2,7 @@ package arena
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"app/protocol"
 )
@@ -39,10 +40,22 @@ type Map struct {
 	PowerUps  []PowerUpSpot   `json:"powerUps"`
 }
 
-// LoadMap parses the embedded protocol/map.json.
+// LoadMap parses the embedded protocol/map.json, rejecting unknown obstacle and power-up kinds.
 func LoadMap() (Map, error) {
 	var m Map
-	err := json.Unmarshal(protocol.Map, &m)
+	if err := json.Unmarshal(protocol.Map, &m); err != nil {
+		return Map{}, err
+	}
+	for i, o := range m.Obstacles {
+		if o.Kind != "rect" && o.Kind != "circle" {
+			return Map{}, fmt.Errorf("obstacle %d has unknown kind %q", i, o.Kind)
+		}
+	}
+	for i, p := range m.PowerUps {
+		if p.Kind != "speed" && p.Kind != "rapid" {
+			return Map{}, fmt.Errorf("power-up %d has unknown kind %q", i, p.Kind)
+		}
+	}
 
-	return m, err
+	return m, nil
 }
