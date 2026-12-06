@@ -12,8 +12,10 @@ import (
 
 const (
 	maxMessageBytes = 512
-	joinTimeout     = 5 * time.Second
-	writeTimeout    = 5 * time.Second
+	// maxMessagesPerSecond is well above the client's 40 inputs a second, so only a flood hits it.
+	maxMessagesPerSecond = 60
+	joinTimeout          = 5 * time.Second
+	writeTimeout         = 5 * time.Second
 )
 
 // errBadMessage ends a connection that broke the protocol.
@@ -95,10 +97,17 @@ func readJoin(ctx context.Context, conn *websocket.Conn) (Join, error) {
 // listen applies the player's input until the socket closes. Its reads carry no context, because
 // the stream closes the socket when the player leaves.
 func (a *Arena) listen(conn *websocket.Conn, p *Fighter) error {
+	window, count := time.Now(), 0
 	for {
 		kind, data, err := conn.Read(context.Background())
 		if err != nil {
 			return err
+		}
+		if time.Since(window) >= time.Second {
+			window, count = time.Now(), 0
+		}
+		if count++; count > maxMessagesPerSecond {
+			return errors.Join(errBadMessage, conn.Close(websocket.StatusPolicyViolation, "slow down"))
 		}
 		if kind != websocket.MessageBinary {
 			continue

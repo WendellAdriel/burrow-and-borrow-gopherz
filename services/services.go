@@ -24,7 +24,7 @@ func New(env *config.Env, app *laravel.App) Services {
 	world := arena.New(arena.Config{
 		BotsPerSide:   env.Int("ARENA_BOTS_PER_SIDE", 20),
 		MaxPlayers:    env.Int("ARENA_MAX_PLAYERS", 40),
-		MaxPerAddress: env.Int("ARENA_MAX_PER_IP", 5),
+		MaxPerAddress: env.Int("ARENA_MAX_PER_IP", 20),
 	})
 
 	return Services{

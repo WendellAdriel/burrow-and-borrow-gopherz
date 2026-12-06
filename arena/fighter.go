@@ -91,8 +91,8 @@ func (p *Fighter) record(now float64) Player {
 	return Player{ID: p.ID, X: p.x, Y: p.y, Angle: p.angle, HP: p.hp, Flags: p.flags(now), Name: p.Name}
 }
 
-// CleanName trims a join name, drops control characters, falls back to a placeholder name, and cuts it
-// to MaxNameBytes without splitting a character.
+// CleanName trims a join name, drops control characters, falls back to a placeholder name when
+// nothing is left or the name is offensive, and cuts it to MaxNameBytes without splitting a character.
 func CleanName(name string) string {
 	name = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -101,7 +101,7 @@ func CleanName(name string) string {
 
 		return r
 	}, name))
-	if name == "" {
+	if name == "" || isOffensive(name) {
 		return anonymousName
 	}
 
