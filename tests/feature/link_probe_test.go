@@ -1,4 +1,4 @@
-package feature
+package feature_test
 
 import (
 	"strings"
