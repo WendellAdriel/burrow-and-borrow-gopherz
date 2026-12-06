@@ -294,6 +294,7 @@ func TestJoinNamesAreCleaned(t *testing.T) {
 		{"fu2ck", "Nameless gopher"},
 		{"Push It", "Push It"},
 		{"Scunthorpe", "Scunthorpe"},
+		{"Kevin's big dicky", "Nameless gopher"},
 	} {
 		if got := CleanName(c.in); got != c.want {
 			t.Errorf("CleanName(%q) = %q, want %q", c.in, got, c.want)

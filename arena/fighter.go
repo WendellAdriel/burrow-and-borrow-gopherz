@@ -91,21 +91,22 @@ func (p *Fighter) record(now float64) Player {
 	return Player{ID: p.ID, X: p.x, Y: p.y, Angle: p.angle, HP: p.hp, Flags: p.flags(now), Name: p.Name}
 }
 
-// CleanName trims a join name, drops control characters, falls back to a placeholder name when
-// nothing is left or the name is offensive, and cuts it to MaxNameBytes without splitting a character.
+// CleanName trims a join name, drops control characters, cuts it to MaxNameBytes without splitting a
+// character, and falls back to a placeholder name when nothing is left or the cut name is offensive.
+// The cut comes first because it can turn a clean name into an offensive one.
 func CleanName(name string) string {
-	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+	name = strings.TrimSpace(CutName(strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1
 		}
 
 		return r
-	}, name))
+	}, name))))
 	if name == "" || isOffensive(name) {
 		return anonymousName
 	}
 
-	return strings.TrimSpace(CutName(name))
+	return name
 }
 
 // BotName names a bot from its ID, as protocol/PROTOCOL.md specifies.
