@@ -1,9 +1,12 @@
 package feature_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -70,8 +73,76 @@ func TestOneAddressCannotHoldMoreSocketsThanItsShare(t *testing.T) {
 
 	_, _, err := second.Read(t.Context())
 
+	var closed websocket.CloseError
+	if !errors.As(err, &closed) || closed.Code != websocket.StatusTryAgainLater || !strings.Contains(closed.Reason, "Too many games") {
+		t.Fatalf("second socket closed with %v, want try again later with a reason", err)
+	}
+}
+
+func TestOneAddressMayHoldTwentyGames(t *testing.T) {
+	server, _ := tests.Server(t, nil)
+	for range 20 {
+		conn := open(t, server.URL)
+		write(t, conn, websocket.MessageText, []byte(`{"type":"join","name":"Ada"}`))
+		if kind, data, err := conn.Read(t.Context()); err != nil || kind != websocket.MessageText || !strings.Contains(string(data), `"welcome"`) {
+			t.Fatalf("got %v %s, %v, want a welcome", kind, data, err)
+		}
+	}
+
+	_, _, err := open(t, server.URL).Read(t.Context())
+
 	if websocket.CloseStatus(err) != websocket.StatusTryAgainLater {
-		t.Fatalf("second socket closed with %v, want try again later", err)
+		t.Fatalf("21st socket got %v, want try again later", err)
+	}
+}
+
+func TestASocketThatFloodsTheServerIsClosed(t *testing.T) {
+	server, _ := tests.Server(t, nil)
+	conn := open(t, server.URL)
+	write(t, conn, websocket.MessageText, []byte(`{"type":"join","name":"Ada"}`))
+	if _, _, err := conn.Read(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 61 {
+		if err := conn.Write(t.Context(), websocket.MessageBinary, []byte{1, 0, 0, 0, 0, 0, 0}); err != nil {
+			break
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	for {
+		_, _, err := conn.Read(ctx)
+		if err == nil {
+			continue
+		}
+		var closed websocket.CloseError
+		if !errors.As(err, &closed) || closed.Code != websocket.StatusPolicyViolation || closed.Reason != "slow down" {
+			t.Fatalf("closed with %v, want 1008 slow down", err)
+		}
+
+		return
+	}
+}
+
+func TestASocketAtTheClientsPaceStaysOpen(t *testing.T) {
+	server, _ := tests.Server(t, nil)
+	conn := open(t, server.URL)
+	write(t, conn, websocket.MessageText, []byte(`{"type":"join","name":"Ada"}`))
+
+	if _, _, err := conn.Read(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 60 {
+		write(t, conn, websocket.MessageBinary, []byte{1, 0, 0, 0, 0, 0, 0})
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if _, _, err := conn.Read(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("60 messages in a second ended the socket with %v, want it still open", err)
 	}
 }
 
