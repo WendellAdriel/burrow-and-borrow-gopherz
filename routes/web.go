@@ -7,11 +7,15 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
-	"app/handlers/welcome"
+	"app/handlers/gamesocket"
+	"app/handlers/home"
+	"app/handlers/link"
 )
 
-func Web(route *routing.Router, cfg *config.Config) {
-	route.Get("/", welcome.Show)
+func Game(route *routing.Router, cfg *config.Config) {
+	route.Get("/", home.Show)
+	route.Get("/ws", gamesocket.Show)
+	route.Get("/link", link.Show)
 
 	route.Fallback(func(*web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
