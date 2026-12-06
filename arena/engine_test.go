@@ -295,3 +295,64 @@ func TestJoinNamesAreCleaned(t *testing.T) {
 		}
 	}
 }
+
+func TestALongStepCannotCarryAPlayerThroughAWall(t *testing.T) {
+	a := newArena(t, 0)
+	p := join(t, a, 580, 500)
+	p.speedUntil = 100
+	p.SetInput(Input{MovePower: 255})
+
+	a.mu.Lock()
+	a.advance(0.25)
+	a.mu.Unlock()
+
+	if p.x > 580 {
+		t.Fatalf("x %v, want the player held at 580 by the wall at 600", p.x)
+	}
+}
+
+func TestHoldingFireThroughDeathDoesNotBurstOnRespawn(t *testing.T) {
+	a := newArena(t, 0)
+	p := join(t, a, 1500, 1600)
+	run(a, spawnProtection)
+	p.SetInput(Input{Fire: true})
+	for range 5 {
+		a.mu.Lock()
+		a.spawnBullet(enemy, p.x+100, p.y, math.Pi)
+		a.mu.Unlock()
+		run(a, 0.15)
+	}
+	run(a, respawnDelay)
+	if !p.alive {
+		t.Fatal("not respawned")
+	}
+
+	before := a.nextBullet
+	run(a, 1)
+
+	if shots := a.nextBullet - before; shots != 4 {
+		t.Fatalf("%d shots in the first second after respawn, want 4", shots)
+	}
+}
+
+func TestShootersEarnAPointPerHitAndTenPerKill(t *testing.T) {
+	a := newArena(t, 0)
+	shooter := join(t, a, 1500, 1600)
+	victim := join(t, a, 1700, 1600)
+	victim.ID |= CrustaceanBit
+	a.mu.Lock()
+	delete(a.players, victim.ID&^CrustaceanBit)
+	a.players[victim.ID] = victim
+	victim.protectedUntil = 0
+	a.mu.Unlock()
+	shooter.SetInput(Input{Fire: true})
+
+	run(a, 1.2)
+
+	if victim.alive {
+		t.Fatalf("victim alive with %d hp after five shots", victim.hp)
+	}
+	if shooter.score != 5*hitPoints+killPoints {
+		t.Fatalf("score %d after a kill, want %d", shooter.score, 5*hitPoints+killPoints)
+	}
+}

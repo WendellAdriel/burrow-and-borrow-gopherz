@@ -40,8 +40,9 @@ const (
 
 	// timeSlack absorbs float drift when comparing the world clock with a deadline.
 	timeSlack = 1e-6
-	// maxStep caps one step after a stall, so nobody jumps through a wall.
-	maxStep = 0.25
+	// maxStep caps one step after a stall at one tick's worth, so nobody moves farther than the
+	// thinnest wall (60 units) in a step, even with Speed.
+	maxStep = 1.0 / TickRate
 )
 
 // ErrFull is returned by Join when the arena already holds its maximum number of humans.
@@ -153,6 +154,9 @@ func (a *Arena) Close() {
 	defer a.mu.Unlock()
 
 	for _, p := range a.players {
+		if !p.Bot {
+			a.humans.Add(-1)
+		}
 		a.remove(p)
 	}
 }
@@ -165,7 +169,7 @@ func (a *Arena) Step() {
 	a.mu.Lock()
 	dt := 1.0 / TickRate
 	if !a.steppedAt.IsZero() {
-		dt = min(started.Sub(a.steppedAt).Seconds(), maxStep)
+		dt = started.Sub(a.steppedAt).Seconds()
 	}
 	a.steppedAt = started
 	a.advance(dt)
@@ -179,6 +183,7 @@ func (a *Arena) Step() {
 
 // advance runs one step of the simulation. The caller holds the write lock.
 func (a *Arena) advance(dt float64) {
+	dt = min(dt, maxStep)
 	a.tick++
 	a.now += dt
 	a.populate()
@@ -402,6 +407,8 @@ func (a *Arena) respawn(p *Fighter) {
 	p.hp = maxHP
 	p.alive = true
 	p.protectedUntil = a.now + spawnProtection
+	// A trigger held through death must not replay the shots missed while dead.
+	p.wasFiring, p.nextFireAt = false, a.now
 }
 
 // nameOf names a shooter for death notices. The caller holds a lock.
