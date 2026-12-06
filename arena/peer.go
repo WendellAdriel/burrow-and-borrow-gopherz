@@ -1,6 +1,9 @@
 package arena
 
-import "math"
+import (
+	"math"
+	"time"
+)
 
 // claimTimeout is how long a claim waits for the owner's pickup before it counts as refused.
 const claimTimeout = 1.0
@@ -16,6 +19,8 @@ type peer struct {
 	meter     *Meter
 	scores    []LinkScore
 	rttMillis float64
+	// openedAt is when the latest session opened, so the dialer can tell a lasting one.
+	openedAt time.Time
 }
 
 // linked reports whether the link is up. The caller holds a lock.
@@ -37,7 +42,7 @@ func (a *Arena) open(s *session) {
 		a.peer.session.close()
 	}
 	a.forget()
-	a.peer.session = s
+	a.peer.session, a.peer.openedAt = s, time.Now()
 	for _, spot := range a.powerUps {
 		if spot.waiting {
 			a.emit(Event{Type: EventSpawn, PowerUpID: spot.id})

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -91,7 +92,7 @@ func (a *Arena) Attach(ctx context.Context, conn *websocket.Conn) error {
 		_ = conn.CloseNow()
 	}()
 
-	return a.read(ctx, conn)
+	return a.read(ctx, conn, s)
 }
 
 func readHello(ctx context.Context, conn *websocket.Conn) error {
@@ -132,12 +133,12 @@ func (a *Arena) relay(ctx context.Context, conn *websocket.Conn, s *session) {
 				return
 			}
 		case <-pings.C:
-			go a.ping(ctx, conn)
+			go a.ping(ctx, conn, s)
 		}
 	}
 }
 
-func (a *Arena) ping(ctx context.Context, conn *websocket.Conn) {
+func (a *Arena) ping(ctx context.Context, conn *websocket.Conn, s *session) {
 	ctx, cancel := context.WithTimeout(ctx, pingInterval)
 	defer cancel()
 
@@ -146,58 +147,67 @@ func (a *Arena) ping(ctx context.Context, conn *websocket.Conn) {
 		return
 	}
 	a.mu.Lock()
-	a.peer.rttMillis = float64(time.Since(started).Microseconds()) / 1000
+	if a.peer.session == s {
+		a.peer.rttMillis = float64(time.Since(started).Microseconds()) / 1000
+	}
 	a.mu.Unlock()
 }
 
-// read applies the peer's messages until the link drops.
-func (a *Arena) read(ctx context.Context, conn *websocket.Conn) error {
+// read applies the peer's messages until the link drops. A session that was replaced or fell
+// behind stops without touching the next one's state.
+func (a *Arena) read(ctx context.Context, conn *websocket.Conn, s *session) error {
 	for {
 		kind, data, err := conn.Read(ctx)
 		if err != nil {
 			return err
 		}
 
+		var apply func()
 		if kind == websocket.MessageBinary {
 			tick, err := DecodeLinkTick(data)
 			if err != nil {
 				return errors.Join(err, conn.Close(websocket.StatusUnsupportedData, "malformed tick"))
 			}
-			a.mu.Lock()
-			a.receive(tick)
-			a.mu.Unlock()
-
-			continue
+			apply = func() { a.receive(tick) }
+		} else {
+			apply = a.textMessage(data)
 		}
 
-		a.receiveText(data)
+		a.mu.Lock()
+		current := a.peer.session == s
+		if current && apply != nil {
+			apply()
+		}
+		a.mu.Unlock()
+		if !current {
+			return nil
+		}
 	}
 }
 
-func (a *Arena) receiveText(data []byte) {
+// textMessage decodes the peer's scores or meter into the change it makes, or nil for anything else.
+func (a *Arena) textMessage(data []byte) func() {
 	var header struct {
 		Type string `json:"type"`
 	}
 	if json.Unmarshal(data, &header) != nil {
-		return
+		return nil
 	}
 
 	switch header.Type {
 	case "scores":
 		var scores LinkScores
 		if json.Unmarshal(data, &scores) == nil {
-			a.mu.Lock()
-			a.peer.scores = scores.Players
-			a.mu.Unlock()
+			return func() { a.peer.scores = scores.Players }
 		}
 	case "meter":
 		var meter LinkMeter
 		if json.Unmarshal(data, &meter) == nil {
-			a.mu.Lock()
-			a.peer.meter = &meter.Meter
-			a.mu.Unlock()
+			return func() { a.peer.meter = &meter.Meter }
 		}
 	}
+
+	return nil
 }
 
 // dialer remembers when the next dial may start, so a down peer is retried with backoff.
@@ -221,11 +231,14 @@ func (a *Arena) Redial(ctx context.Context, url, secret string) {
 
 	go func() {
 		started := time.Now()
-		_ = a.dial(context.WithoutCancel(ctx), url, secret)
+		if err := a.dial(context.WithoutCancel(ctx), url, secret); err != nil {
+			slog.InfoContext(ctx, "Arena link closed.", "error", err)
+		}
 
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if a.dialer.backoff == 0 || time.Since(started) >= stableSession {
+		lasted := a.peer.openedAt.After(started) && time.Since(a.peer.openedAt) >= stableSession
+		if a.dialer.backoff == 0 || lasted {
 			a.dialer.backoff = firstBackoff
 		}
 		a.dialer.busy = false
