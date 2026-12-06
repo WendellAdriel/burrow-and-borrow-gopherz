@@ -74,13 +74,16 @@ func (a *Arena) Serve(ctx context.Context, conn *websocket.Conn) error {
 }
 
 func readJoin(ctx context.Context, conn *websocket.Conn) (Join, error) {
-	ctx, cancel := context.WithTimeout(ctx, joinTimeout)
-	defer cancel()
+	// An expired read context would drop the socket without a reason, so a timer closes it with one.
+	late := time.AfterFunc(joinTimeout, func() {
+		_ = conn.Close(websocket.StatusPolicyViolation, "send join within 5 seconds")
+	})
+	defer late.Stop()
 
 	var join Join
 	kind, data, err := conn.Read(ctx)
 	if err != nil {
-		return join, errors.Join(err, conn.Close(websocket.StatusPolicyViolation, "send join within 5 seconds"))
+		return join, err
 	}
 	if kind != websocket.MessageText || json.Unmarshal(data, &join) != nil || join.Type != "join" {
 		return join, errors.Join(errBadMessage, conn.Close(websocket.StatusPolicyViolation, "join first"))

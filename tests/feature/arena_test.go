@@ -85,3 +85,14 @@ func open(t *testing.T, url string) *websocket.Conn {
 
 	return conn
 }
+
+func TestASocketThatNeverJoinsIsClosedWithAReason(t *testing.T) {
+	server, _ := tests.Server(t, nil)
+	conn := open(t, server.URL)
+
+	_, _, err := conn.Read(t.Context())
+
+	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("closed with %v, want a policy violation", err)
+	}
+}
