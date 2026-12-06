@@ -97,14 +97,9 @@ func TestOneAddressMayHoldTwentyGames(t *testing.T) {
 }
 
 func TestASocketThatFloodsTheServerIsClosed(t *testing.T) {
-	server, _ := tests.Server(t, nil)
-	conn := open(t, server.URL)
-	write(t, conn, websocket.MessageText, []byte(`{"type":"join","name":"Ada"}`))
-	if _, _, err := conn.Read(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	conn := joined(t)
 
-	for range 61 {
+	for range 300 {
 		if err := conn.Write(t.Context(), websocket.MessageBinary, []byte{1, 0, 0, 0, 0, 0, 0}); err != nil {
 			break
 		}
@@ -126,24 +121,49 @@ func TestASocketThatFloodsTheServerIsClosed(t *testing.T) {
 	}
 }
 
-func TestASocketAtTheClientsPaceStaysOpen(t *testing.T) {
+// A stalled connection delivers its queued input at once, and play then goes on at the client's pace.
+func TestASocketThatCatchesUpAfterAStallStaysOpen(t *testing.T) {
+	conn := joined(t)
+	// A read that times out closes the socket, so one reader watches it for the whole test.
+	ended := make(chan error, 1)
+	go func() {
+		for {
+			if _, _, err := conn.Read(t.Context()); err != nil {
+				ended <- err
+
+				return
+			}
+		}
+	}()
+	stillOpen := func(wait time.Duration) {
+		t.Helper()
+		select {
+		case err := <-ended:
+			t.Fatalf("socket ended with %v, want it still open", err)
+		case <-time.After(wait):
+		}
+	}
+
+	for range 200 {
+		write(t, conn, websocket.MessageBinary, []byte{1, 0, 0, 0, 0, 0, 0})
+	}
+	stillOpen(1100 * time.Millisecond)
+	for range 60 {
+		write(t, conn, websocket.MessageBinary, []byte{1, 0, 0, 0, 0, 0, 0})
+	}
+	stillOpen(300 * time.Millisecond)
+}
+
+func joined(t *testing.T) *websocket.Conn {
+	t.Helper()
 	server, _ := tests.Server(t, nil)
 	conn := open(t, server.URL)
 	write(t, conn, websocket.MessageText, []byte(`{"type":"join","name":"Ada"}`))
-
 	if _, _, err := conn.Read(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	for range 60 {
-		write(t, conn, websocket.MessageBinary, []byte{1, 0, 0, 0, 0, 0, 0})
-	}
-
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
-	if _, _, err := conn.Read(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("60 messages in a second ended the socket with %v, want it still open", err)
-	}
+	return conn
 }
 
 func open(t *testing.T, url string) *websocket.Conn {
