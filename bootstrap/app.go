@@ -3,6 +3,7 @@ package bootstrap
 import (
 	laravel "go.laravel.com"
 
+	"app/commands"
 	"app/routes"
 	"app/services"
 )
@@ -14,6 +15,7 @@ func Options() laravel.Options {
 			Health: "/up",
 		},
 
+		Commands: commands.All,
 		Services: laravel.BuildServices(services.New),
 	}
 }
