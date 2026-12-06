@@ -122,7 +122,7 @@ func (a *Arena) scores(m *Meter) Scores {
 		top = append(top, Leader{Name: a.nameOf(p.ID), Faction: FactionGopherz, Score: p.score, Bot: p.Bot})
 	}
 
-	return Scores{Type: "scores", Factions: map[Faction]FactionScore{FactionGopherz: side}, Top: top}
+	return Scores{Type: "scores", Factions: map[Faction]FactionScore{FactionGopherz: side, FactionCrustaceanz: {}}, Top: top}
 }
 
 func processCPUTime() time.Duration {
