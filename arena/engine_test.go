@@ -302,6 +302,20 @@ func TestJoinNamesAreCleaned(t *testing.T) {
 	}
 }
 
+func TestTheNameFilterAgreesWithEveryRepo(t *testing.T) {
+	vectors := load[struct {
+		Cases []struct {
+			Name      string `json:"name"`
+			Offensive bool   `json:"offensive"`
+		} `json:"cases"`
+	}](t, "names.json")
+	for _, c := range vectors.Cases {
+		if got := isOffensive(c.Name); got != c.Offensive {
+			t.Errorf("isOffensive(%q) = %v, want %v", c.Name, got, c.Offensive)
+		}
+	}
+}
+
 func TestALongStepCannotCarryAPlayerThroughAWall(t *testing.T) {
 	a := newArena(t, 0)
 	p := join(t, a, 580, 500)

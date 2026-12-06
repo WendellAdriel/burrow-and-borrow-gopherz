@@ -12,7 +12,7 @@ import (
 // offensiveParts are rejected anywhere inside a word, even when dots, spaces or digits hide them,
 // as in "n.a.z.i" or "sh1t".
 var offensiveParts = []string{
-	"bastard", "bitch", "dildo", "faggot", "fuck", "hitler", "jizz", "nazi", "nigg",
+	"bastard", "bitch", "dildo", "faggot", "fuck", "hitler", "jizz", "nigg",
 	"penis", "porn", "pussy", "retard", "shit", "slut", "tranny", "twat", "vagina", "whore",
 }
 
@@ -20,16 +20,17 @@ var offensiveParts = []string{
 // as "Cass", "Peacock" or "Scunthorpe".
 var offensiveWords = []string{
 	"anal", "ass", "asshole", "chink", "cock", "cum", "cunt", "dick", "dyke", "fag",
-	"fags", "kike", "rape", "spic", "tit", "tits", "wank", "cunts", "dicks",
+	"fags", "kike", "nazi", "nazis", "rape", "spic", "tit", "tits", "wank", "cunts", "dicks",
 }
 
 var lookalikes = strings.NewReplacer("0", "o", "1", "i", "3", "e", "4", "a", "5", "s", "7", "t", "@", "a", "$", "s", "!", "i")
 
 // isOffensive reports whether name reads as a slur or profanity once its lookalike characters
-// become the letters they stand for. Other digits are dropped rather than splitting a word.
+// become the letters they stand for. Other digits, in any script, and combining marks are dropped
+// rather than splitting a word.
 func isOffensive(name string) bool {
 	plain := strings.Map(func(r rune) rune {
-		if unicode.IsDigit(r) {
+		if unicode.IsDigit(r) || unicode.IsMark(r) {
 			return -1
 		}
 
