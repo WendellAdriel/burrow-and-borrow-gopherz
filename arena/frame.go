@@ -140,19 +140,39 @@ func appendPlayer(buf []byte, p *Player) []byte {
 		return buf
 	}
 
-	length := min(len(p.Name), MaxNameBytes)
+	name := CutName(p.Name)
 
-	return append(append(buf, uint8(length)), p.Name[:length]...)
+	return append(append(buf, uint8(min(len(name), MaxNameBytes))), name...)
+}
+
+// CutName shortens name to MaxNameBytes without splitting a character.
+func CutName(name string) string {
+	if len(name) <= MaxNameBytes {
+		return name
+	}
+	end := MaxNameBytes
+	for end > 0 && !utf8.RuneStart(name[end]) {
+		end--
+	}
+
+	return name[:end]
 }
 
 func appendPosition(buf []byte, v float64) []byte {
+	if math.IsNaN(v) {
+		v = 0
+	}
+
 	return binary.LittleEndian.AppendUint16(buf, uint16(math.Round(min(max(v, 0), maxPosition)*fixedScale)))
 }
 
 func appendAngle(buf []byte, angle float64) []byte {
-	units := int64(math.Round(angle * 32768 / math.Pi))
+	scaled := angle * 32768 / math.Pi
+	if math.IsNaN(scaled) || math.Abs(scaled) >= 1<<62 {
+		scaled = 0
+	}
 
-	return binary.LittleEndian.AppendUint16(buf, uint16(units)) //nolint:gosec // G115: the angle encoding wraps into 16 bits.
+	return binary.LittleEndian.AppendUint16(buf, uint16(int64(math.Round(scaled)))) //nolint:gosec // G115: the angle encoding wraps into 16 bits.
 }
 
 func angleFrom(units uint16) float64 {
@@ -167,7 +187,7 @@ type reader struct {
 
 func (r *reader) take(n int) []byte {
 	if r.err != nil || len(r.data) < n {
-		r.err = errTruncated
+		r.fail(errTruncated)
 		return make([]byte, n)
 	}
 	b := r.data[:n]

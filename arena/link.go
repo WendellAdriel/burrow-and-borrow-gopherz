@@ -43,10 +43,9 @@ type LinkTick struct {
 	Events  []Event
 }
 
-// AppendLinkTick appends t to buf, dropping players and events over the caps.
+// AppendLinkTick appends t to buf, skipping events of unknown type and dropping anything over the caps.
 func AppendLinkTick(buf []byte, t *LinkTick) []byte {
 	playerCount := min(len(t.Players), maxLinkPlayers)
-	eventCount := min(len(t.Events), maxLinkTickEvents)
 
 	buf = append(buf, linkTickKind)
 	buf = binary.LittleEndian.AppendUint32(buf, t.Tick)
@@ -54,10 +53,20 @@ func AppendLinkTick(buf []byte, t *LinkTick) []byte {
 	for i := range playerCount {
 		buf = appendPlayer(buf, &t.Players[i])
 	}
-	buf = binary.LittleEndian.AppendUint16(buf, uint16(eventCount))
-	for i := range eventCount {
+	countAt := len(buf)
+	buf = append(buf, 0, 0)
+	var eventCount uint16
+	for i := range t.Events {
+		if eventCount == maxLinkTickEvents {
+			break
+		}
+		if t.Events[i].Type < EventBullet || t.Events[i].Type > EventKill {
+			continue
+		}
 		buf = appendEvent(buf, &t.Events[i])
+		eventCount++
 	}
+	binary.LittleEndian.PutUint16(buf[countAt:], eventCount)
 
 	return buf
 }

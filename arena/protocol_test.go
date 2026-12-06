@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io/fs"
+	"math"
 	"os"
 	"reflect"
 	"testing"
@@ -11,10 +12,10 @@ import (
 
 type vectorFile[T any] struct {
 	Cases []struct {
-		Name    string `json:"name"`
-		Value   *T     `json:"value"`
-		Decoded T      `json:"decoded"`
-		Hex     string `json:"hex"`
+		Name    string          `json:"name"`
+		Value   json.RawMessage `json:"value"`
+		Decoded T               `json:"decoded"`
+		Hex     string          `json:"hex"`
 	} `json:"cases"`
 	Invalid []struct {
 		Name string `json:"name"`
@@ -84,6 +85,16 @@ func load[T any](t *testing.T, name string) T {
 	return vectors
 }
 
+func parse[T any](t *testing.T, raw json.RawMessage) T {
+	t.Helper()
+	var value T
+	if err := json.Unmarshal(raw, &value); err != nil {
+		t.Fatalf("parse vector value: %v", err)
+	}
+
+	return value
+}
+
 func mustHex(t *testing.T, s string) []byte {
 	t.Helper()
 	b, err := hex.DecodeString(s)
@@ -97,7 +108,8 @@ func mustHex(t *testing.T, s string) []byte {
 func TestFramesEncodeToTheGoldenBytes(t *testing.T) {
 	for _, c := range load[vectorFile[Frame]](t, "frame.json").Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			if got := hex.EncodeToString(AppendFrame(nil, c.Value)); got != c.Hex {
+			value := parse[Frame](t, c.Value)
+			if got := hex.EncodeToString(AppendFrame(nil, &value)); got != c.Hex {
 				t.Fatalf("frame bytes\n got %s\nwant %s", got, c.Hex)
 			}
 		})
@@ -127,7 +139,7 @@ func TestLinkTicksRoundTripTheGoldenBytes(t *testing.T) {
 	vectors := load[vectorFile[vectorTick]](t, "link.json")
 	for _, c := range vectors.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			value := c.Value.tick()
+			value := parse[vectorTick](t, c.Value).tick()
 			if got := hex.EncodeToString(AppendLinkTick(nil, &value)); got != c.Hex {
 				t.Fatalf("tick bytes\n got %s\nwant %s", got, c.Hex)
 			}
@@ -148,25 +160,58 @@ func TestLinkTicksRoundTripTheGoldenBytes(t *testing.T) {
 
 func TestTextMessagesMatchTheVectors(t *testing.T) {
 	vectors := load[textVectors](t, "text.json")
-
-	var join Join
-	if err := json.Unmarshal(vectors.Client[0], &join); err != nil || join.Name != "Ada" {
-		t.Fatalf("join decoded as %+v, %v", join, err)
+	lists := []struct {
+		messages []json.RawMessage
+		types    map[string]func() any
+	}{
+		{vectors.Client, map[string]func() any{"join": func() any { return &Join{} }}},
+		{vectors.Server, map[string]func() any{
+			"welcome": func() any { return &Welcome{} },
+			"death":   func() any { return &Death{} },
+			"scores":  func() any { return &Scores{} },
+			"meter":   func() any { return &MeterMessage{} },
+		}},
+		{vectors.Link, map[string]func() any{
+			"hello":  func() any { return &Hello{} },
+			"scores": func() any { return &LinkScores{} },
+			"meter":  func() any { return &LinkMeter{} },
+		}},
 	}
 
-	sent := []any{&Welcome{}, &Death{}, &Scores{}, &MeterMessage{}, &MeterMessage{}, &Hello{}, &LinkScores{}, &LinkMeter{}}
-	for i, raw := range append(vectors.Server, vectors.Link...) {
-		message := sent[i]
-		if err := json.Unmarshal(raw, message); err != nil {
-			t.Fatalf("message %d: %v", i, err)
+	for _, list := range lists {
+		for _, raw := range list.messages {
+			var header struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(raw, &header); err != nil || list.types[header.Type] == nil {
+				t.Fatalf("no Go type for %s", raw)
+			}
+			message := list.types[header.Type]()
+			if err := json.Unmarshal(raw, message); err != nil {
+				t.Fatalf("%s: %v", raw, err)
+			}
+			encoded, err := json.Marshal(message)
+			if err != nil || !jsonEqual(t, encoded, raw) {
+				t.Fatalf("%s encodes as %s, %v", raw, encoded, err)
+			}
 		}
-		encoded, err := json.Marshal(message)
-		if err != nil {
-			t.Fatalf("message %d: %v", i, err)
-		}
-		if !jsonEqual(t, encoded, raw) {
-			t.Fatalf("message %d encodes as %s, want %s", i, encoded, raw)
-		}
+	}
+}
+
+func TestBadNumbersAndUnknownEventsEncodeSafely(t *testing.T) {
+	tick := LinkTick{
+		Players: []Player{{ID: 1, X: math.NaN(), Y: math.Inf(1), Angle: math.Inf(-1)}},
+		Events:  []Event{{}, {Type: EventSpawn, PowerUpID: 3}, {Type: EventKill + 1}},
+	}
+
+	got, err := DecodeLinkTick(AppendLinkTick(nil, &tick))
+
+	want := LinkTick{
+		Players: []Player{{ID: 1, X: 0, Y: maxPosition, Angle: 0}},
+		Events:  []Event{{Type: EventSpawn, PowerUpID: 3}},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded %+v, %v, want %+v", got, err, want)
 	}
 }
 
