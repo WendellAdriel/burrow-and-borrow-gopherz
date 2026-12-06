@@ -16,6 +16,9 @@ import (
 	"app/services"
 )
 
+// maxPingSize stays under the 32 KiB read limit coder/websocket applies to every connection.
+const maxPingSize = 32 << 10
+
 // LinkProbe measures the round trip to the Crustaceanz server over the same link the arena uses.
 type LinkProbe struct {
 	peer  string
@@ -42,6 +45,9 @@ func (p *LinkProbe) Run(ctx context.Context, c *console.Console) error {
 	}
 	if peer == "" || p.pings < 1 {
 		return errors.New("set --peer or PEER_URL, and send at least one ping")
+	}
+	if p.size < 1 || p.size > maxPingSize {
+		return fmt.Errorf("--size must be between 1 and %d bytes", maxPingSize)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
