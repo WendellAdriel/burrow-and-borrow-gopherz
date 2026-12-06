@@ -3,6 +3,7 @@ package arena
 import (
 	"math"
 	"testing"
+	"time"
 )
 
 // Expected numbers come from the v1 rules: radius 20, speed 260/s, bullets 900/s for 900 units,
@@ -352,5 +353,28 @@ func TestHoldingFireThroughDeathDoesNotBurstOnRespawn(t *testing.T) {
 
 	if shots := a.nextBullet - before; shots != 4 {
 		t.Fatalf("%d shots in the first second after respawn, want 4", shots)
+	}
+}
+
+func TestAMessageBudgetAllowsABurstThenRefillsAtSixtyASecond(t *testing.T) {
+	start := time.Unix(1_000, 0)
+	spendAll := func(b *budget, now time.Time) int {
+		spent := 0
+		for b.spend(now) {
+			spent++
+		}
+
+		return spent
+	}
+
+	b := newBudget(start)
+	if got := spendAll(&b, start); got != 200 {
+		t.Fatalf("a full budget allowed %d messages at once, want 200", got)
+	}
+	if got := spendAll(&b, start.Add(time.Second)); got != 60 {
+		t.Fatalf("an empty budget refilled %d messages in a second, want 60", got)
+	}
+	if got := spendAll(&b, start.Add(time.Hour)); got != 200 {
+		t.Fatalf("an hour idle allowed %d messages at once, want at most the 200 burst", got)
 	}
 }

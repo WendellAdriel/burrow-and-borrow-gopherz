@@ -97,22 +97,41 @@ func readJoin(ctx context.Context, conn *websocket.Conn) (Join, error) {
 	return join, nil
 }
 
+// budget is a player socket's message budget, as messageBurst describes.
+type budget struct {
+	left   float64
+	filled time.Time
+}
+
+func newBudget(now time.Time) budget {
+	return budget{left: messageBurst, filled: now}
+}
+
+// spend spends one message at now, refilling first for the time since the last one. It reports false,
+// spending nothing, when the budget is empty.
+func (b *budget) spend(now time.Time) bool {
+	b.left = min(messageBurst, b.left+now.Sub(b.filled).Seconds()*messagesPerSecond)
+	b.filled = now
+	if b.left < 1 {
+		return false
+	}
+	b.left--
+
+	return true
+}
+
 // listen applies the player's input until the socket closes. Its reads carry no context, because
 // the stream closes the socket when the player leaves.
 func (a *Arena) listen(conn *websocket.Conn, p *Fighter) error {
-	budget, filled := float64(messageBurst), time.Now()
+	budget := newBudget(time.Now())
 	for {
 		kind, data, err := conn.Read(context.Background())
 		if err != nil {
 			return err
 		}
-		now := time.Now()
-		budget = min(messageBurst, budget+now.Sub(filled).Seconds()*messagesPerSecond)
-		filled = now
-		if budget < 1 {
+		if !budget.spend(time.Now()) {
 			return errors.Join(errBadMessage, conn.Close(websocket.StatusPolicyViolation, "slow down"))
 		}
-		budget--
 		if kind != websocket.MessageBinary {
 			continue
 		}

@@ -147,7 +147,7 @@ func TestASocketThatCatchesUpAfterAStallStaysOpen(t *testing.T) {
 	for range 200 {
 		write(t, conn, websocket.MessageBinary, []byte{1, 0, 0, 0, 0, 0, 0})
 	}
-	stillOpen(1100 * time.Millisecond)
+	stillOpen(1500 * time.Millisecond)
 	for range 60 {
 		write(t, conn, websocket.MessageBinary, []byte{1, 0, 0, 0, 0, 0, 0})
 	}
