@@ -2,8 +2,6 @@ module app
 
 go 1.27
 
-ignore ./node_modules
-
 require (
 	github.com/coder/websocket v1.8.15
 	go.laravel.com v0.2.1-0.20261206025238-7e1595638fac

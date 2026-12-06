@@ -25,6 +25,3 @@ formatters:
         goimports:
             local-prefixes:
                 - app
-    exclusions:
-        paths:
-            - node_modules

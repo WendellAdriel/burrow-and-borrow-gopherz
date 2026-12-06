@@ -7,15 +7,8 @@
 /.cursor/
 /.idea
 /.nova
-/.vite
 /.vscode
 /.zed
 /app
 /app.exe
-/bootstrap/ssr
-/node_modules
-/public/build
-/public/hot
-/storage/framework/air
-/storage/framework/air-queue
 Thumbs.db
