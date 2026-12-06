@@ -14,8 +14,9 @@ import (
 
 func Game(route *routing.Router, cfg *config.Config) {
 	route.Get("/", home.Show)
-	route.Get("/ws", gamesocket.Show)
-	route.Get("/link", link.Show)
+	// Sockets outlive any request timeout, and a timeout makes the framework flush the hijacked connection...
+	route.Get("/ws", gamesocket.Show).Timeout(0)
+	route.Get("/link", link.Show).Timeout(0)
 
 	route.Fallback(func(*web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
