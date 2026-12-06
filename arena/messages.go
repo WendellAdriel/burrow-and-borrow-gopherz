@@ -91,3 +91,21 @@ type LinkMeter struct {
 	Type  string `json:"type"`
 	Meter Meter  `json:"meter"`
 }
+
+// ref returns m, or nil for a missing meter, which JSON then leaves out.
+func (m Meter) ref() *Meter {
+	if m.Runtime == "" {
+		return nil
+	}
+
+	return &m
+}
+
+// Stats is the shared arena at a glance, served by GET /stats. The peer's meter and the RTT are left
+// out while the link is down.
+type Stats struct {
+	LinkUp        bool                     `json:"linkUp"`
+	LinkRTTMillis *float64                 `json:"linkRttMillis,omitempty"`
+	Factions      map[Faction]FactionScore `json:"factions"`
+	Meters        map[Faction]Meter        `json:"meters"`
+}

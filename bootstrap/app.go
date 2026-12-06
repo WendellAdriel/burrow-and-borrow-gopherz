@@ -39,6 +39,17 @@ func Options() laravel.Options {
 					return services.From(ctx).Arena.Measure()
 				},
 			},
+			{
+				Name:  "arena-link",
+				Every: time.Second,
+				When:  onServer,
+				Run: func(ctx context.Context) error {
+					app := services.From(ctx)
+					app.Arena.Redial(ctx, app.PeerURL, app.LinkSecret)
+
+					return nil
+				},
+			},
 		},
 
 		Commands: commands.All,

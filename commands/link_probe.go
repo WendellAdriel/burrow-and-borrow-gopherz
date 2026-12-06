@@ -32,7 +32,7 @@ func (*LinkProbe) Description() string {
 }
 
 func (p *LinkProbe) Flags(flags *flag.FlagSet) {
-	flags.StringVar(&p.peer, "peer", "", "The peer's link `URL`; defaults to PEER_URL")
+	flags.StringVar(&p.peer, "peer", "", "The peer's probe `URL`; defaults to PEER_URL/probe")
 	flags.IntVar(&p.pings, "pings", 50, "How many `pings` to send")
 	flags.IntVar(&p.size, "size", 2048, "Bytes in each ping, about one tick of arena state")
 }
@@ -40,8 +40,8 @@ func (p *LinkProbe) Flags(flags *flag.FlagSet) {
 func (p *LinkProbe) Run(ctx context.Context, c *console.Console) error {
 	app := services.From(ctx)
 	peer := p.peer
-	if peer == "" {
-		peer = app.PeerURL
+	if peer == "" && app.PeerURL != "" {
+		peer = app.PeerURL + "/probe"
 	}
 	if peer == "" || p.pings < 1 {
 		return errors.New("set --peer or PEER_URL, and send at least one ping")

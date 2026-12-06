@@ -26,12 +26,43 @@ func TestLinkRefusesAWrongSecret(t *testing.T) {
 	}
 }
 
-func TestLinkAcceptsTheSharedSecret(t *testing.T) {
+func TestLinkGreetsThePeerAndRefusesAnotherFaction(t *testing.T) {
 	conn, _ := dial(t, "/link", tests.LinkSecret)
 
-	write(t, conn, websocket.MessageText, []byte("ping"))
+	assertRead(t, conn, websocket.MessageText, []byte(`{"type":"hello","protocol":1,"faction":"gopherz"}`))
+	write(t, conn, websocket.MessageText, []byte(`{"type":"hello","protocol":1,"faction":"gopherz"}`))
 
-	assertRead(t, conn, websocket.MessageText, []byte("ping"))
+	_, _, err := conn.Read(t.Context())
+	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("got %v, want close 1008", err)
+	}
+}
+
+func TestLinkProbeEchoesWithTheSharedSecret(t *testing.T) {
+	conn, _ := dial(t, "/link/probe", tests.LinkSecret)
+
+	write(t, conn, websocket.MessageBinary, []byte{1, 2, 3})
+
+	assertRead(t, conn, websocket.MessageBinary, []byte{1, 2, 3})
+}
+
+func TestLinkProbeRefusesAWrongSecret(t *testing.T) {
+	_, response := dial(t, "/link/probe", "wrong")
+
+	if response == nil || response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("got %v, want a 401 handshake", response)
+	}
+}
+
+func TestStatsLetTheClientReadBothFactions(t *testing.T) {
+	client := tests.New(t)
+
+	client.Get("/stats").
+		AssertOK().
+		AssertHeader("Access-Control-Allow-Origin", tests.ClientURL).
+		AssertJSONPath("linkUp", false).
+		AssertJSONPath("factions.crustaceanz.score", 0).
+		AssertJSONMissingPath("linkRttMillis")
 }
 
 func dial(t *testing.T, path, secret string) (*websocket.Conn, *http.Response) {

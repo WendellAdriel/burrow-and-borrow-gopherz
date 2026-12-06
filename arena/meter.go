@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 const (
@@ -31,6 +33,7 @@ type meter struct {
 	cpuTime    time.Duration
 
 	latest   atomic.Pointer[Meter]
+	stats    atomic.Pointer[Stats]
 	messages atomic.Pointer[[][]byte]
 }
 
@@ -63,9 +66,21 @@ func (a *Arena) Measure() error {
 		m.StepMicros = float64(stepNanos) / float64(steps) / 1000
 	}
 
-	scores := a.scores(&m)
+	a.mu.Lock()
+	scores, stats := a.tally(&m)
+	var toPeer [][]byte
+	if a.linked() {
+		toPeer = [][]byte{
+			mustJSON(LinkScores{Type: "scores", Players: a.linkScores()}),
+			mustJSON(LinkMeter{Type: "meter", Meter: m}),
+		}
+		for _, message := range toPeer {
+			a.peer.session.send(websocket.MessageText, message)
+		}
+	}
+	a.mu.Unlock()
 
-	meterMessage, err := json.Marshal(MeterMessage{Type: "meter", Gopherz: &m})
+	meterMessage, err := json.Marshal(MeterMessage{Type: "meter", Gopherz: stats.Meters[FactionGopherz].ref(), Crustaceanz: stats.Meters[FactionCrustaceanz].ref(), LinkRTTMillis: stats.LinkRTTMillis})
 	if err != nil {
 		return fmt.Errorf("arena: encode meter: %w", err)
 	}
@@ -76,6 +91,7 @@ func (a *Arena) Measure() error {
 
 	a.meter.measuredAt, a.meter.cpuTime = now, cpuTime
 	a.meter.latest.Store(&m)
+	a.meter.stats.Store(&stats)
 	a.meter.messages.Store(&[][]byte{meterMessage, scoresMessage})
 
 	return nil
@@ -98,31 +114,70 @@ func (a *Arena) meterMessages() [][]byte {
 	return nil
 }
 
-// scores counts Gopherz and ranks the top scorers, filling in m's headcount.
-func (a *Arena) scores(m *Meter) Scores {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	side := FactionScore{Players: len(a.players)}
-	ranked := make([]*Fighter, 0, len(a.players))
+// tally counts both factions and ranks the top scorers across the arena, filling in m's
+// headcount. The caller holds the write lock.
+func (a *Arena) tally(m *Meter) (Scores, Stats) {
+	ours := FactionScore{Players: len(a.players)}
+	top := make([]Leader, 0, len(a.players)+len(a.peer.scores))
 	for _, p := range a.players {
-		side.Score += p.score
+		ours.Score += p.score
 		if !p.Bot {
-			side.Humans++
+			ours.Humans++
 		}
-		ranked = append(ranked, p)
-	}
-	m.Players = side.Players
-
-	slices.SortFunc(ranked, func(x, y *Fighter) int {
-		return cmp.Or(cmp.Compare(y.score, x.score), cmp.Compare(x.ID, y.ID))
-	})
-	top := make([]Leader, 0, topScores)
-	for _, p := range ranked[:min(len(ranked), topScores)] {
 		top = append(top, Leader{Name: a.nameOf(p.ID), Faction: FactionGopherz, Score: p.score, Bot: p.Bot})
 	}
+	m.Players = ours.Players
 
-	return Scores{Type: "scores", Factions: map[Faction]FactionScore{FactionGopherz: side, FactionCrustaceanz: {}}, Top: top}
+	var theirs FactionScore
+	for _, p := range a.peer.scores {
+		theirs.Score += p.Score
+		theirs.Players++
+		if !p.Bot {
+			theirs.Humans++
+		}
+		top = append(top, Leader{Name: p.Name, Faction: FactionCrustaceanz, Score: p.Score, Bot: p.Bot})
+	}
+
+	slices.SortStableFunc(top, func(x, y Leader) int { return cmp.Compare(y.Score, x.Score) })
+	factions := map[Faction]FactionScore{FactionGopherz: ours, FactionCrustaceanz: theirs}
+	stats := Stats{LinkUp: a.linked(), Factions: factions, Meters: map[Faction]Meter{FactionGopherz: *m}}
+	if a.peer.meter != nil {
+		stats.Meters[FactionCrustaceanz] = *a.peer.meter
+	}
+	if a.linked() && a.peer.rttMillis > 0 {
+		rtt := a.peer.rttMillis
+		stats.LinkRTTMillis = &rtt
+	}
+
+	return Scores{Type: "scores", Factions: factions, Top: top[:min(len(top), topScores)]}, stats
+}
+
+// linkScores lists every Gopher's score for the peer. The caller holds a lock.
+func (a *Arena) linkScores() []LinkScore {
+	scores := make([]LinkScore, 0, len(a.players))
+	for _, p := range a.players {
+		scores = append(scores, LinkScore{ID: p.ID, Name: a.nameOf(p.ID), Score: p.score, Bot: p.Bot})
+	}
+
+	return scores
+}
+
+// Stats returns the latest snapshot of the shared arena for GET /stats.
+func (a *Arena) Stats() Stats {
+	if stats := a.meter.stats.Load(); stats != nil {
+		return *stats
+	}
+
+	return Stats{Factions: map[Faction]FactionScore{FactionGopherz: {}, FactionCrustaceanz: {}}, Meters: map[Faction]Meter{}}
+}
+
+func mustJSON(value any) []byte {
+	data, err := json.Marshal(value)
+	if err != nil {
+		panic("arena: encode a link message: " + err.Error())
+	}
+
+	return data
 }
 
 func processCPUTime() time.Duration {

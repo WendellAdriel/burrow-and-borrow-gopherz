@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 // Game rules for v1, shared with the Crustaceanz server.
@@ -74,6 +76,9 @@ type Arena struct {
 	nextID     uint32
 	nextBullet uint32
 
+	peer   peer
+	dialer dialer
+
 	humans  atomic.Int32
 	meter   meter
 	sockets sockets
@@ -112,10 +117,14 @@ func New(config Config) *Arena {
 	a.meter.measuredAt, a.meter.cpuTime = a.started, processCPUTime()
 
 	for _, spot := range world.PowerUps {
+		p := powerUp{id: spot.ID, kind: powerUpKind(spot.Kind), x: spot.X, y: spot.Y, waiting: spot.ID%2 == 0}
 		if spot.ID%2 == 0 {
-			a.powerUps = append(a.powerUps, powerUp{id: spot.ID, kind: powerUpKind(spot.Kind), x: spot.X, y: spot.Y, waiting: true})
+			a.powerUps = append(a.powerUps, p)
+		} else {
+			a.peer.powerUps = append(a.peer.powerUps, p)
 		}
 	}
+	a.forget()
 
 	return a
 }
@@ -173,6 +182,9 @@ func (a *Arena) Step() {
 	}
 	a.steppedAt = started
 	a.advance(dt)
+	if a.linked() {
+		a.peer.session.send(websocket.MessageBinary, a.tickMessage())
+	}
 	for _, p := range a.players {
 		p.wakeUp()
 	}
@@ -187,6 +199,7 @@ func (a *Arena) advance(dt float64) {
 	a.tick++
 	a.now += dt
 	a.populate()
+	a.expireClaims()
 
 	for _, p := range a.players {
 		a.update(p, dt)
@@ -197,6 +210,7 @@ func (a *Arena) advance(dt float64) {
 		spot := &a.powerUps[i]
 		if !spot.waiting && a.reached(spot.respawnAt) {
 			spot.waiting = true
+			a.emit(Event{Type: EventSpawn, PowerUpID: spot.id})
 		}
 	}
 }
@@ -223,10 +237,12 @@ func (a *Arena) update(p *Fighter, dt float64) {
 
 	if !p.Bot {
 		a.pickUp(p)
+		a.claim(p)
 	}
 	a.fire(p, input.Fire)
 	if input.Special && a.reached(p.specialReadyAt) {
 		p.specialReadyAt = a.now + specialCooldown
+		a.emit(Event{Type: EventSpecial, PlayerID: p.ID})
 		for i := range burstBullets {
 			angle := p.angle + float64(i)*2*math.Pi/burstBullets
 			a.spawnBullet(p.ID, p.x+math.Cos(angle)*playerRadius, p.y+math.Sin(angle)*playerRadius, angle)
@@ -262,25 +278,28 @@ func (a *Arena) pickUp(p *Fighter) {
 		}
 		spot.waiting = false
 		spot.respawnAt = a.now + powerUpRespawn
-		if spot.kind == powerUpSpeed {
-			p.speedUntil = a.now + powerUpEffect
-		} else {
-			p.rapidUntil = a.now + powerUpEffect
-		}
+		a.apply(p, spot.kind)
+		a.emit(Event{Type: EventPickup, PowerUpID: spot.id, PlayerID: p.ID})
 	}
 }
 
-// spawnBullet adds a bullet; its faction comes from the shooter's ID. The caller holds the write lock.
+func (a *Arena) apply(p *Fighter, kind uint8) {
+	if kind == powerUpSpeed {
+		p.speedUntil = a.now + powerUpEffect
+	} else {
+		p.rapidUntil = a.now + powerUpEffect
+	}
+}
+
+// spawnBullet adds a bullet; its faction comes from the shooter's ID. A Gopher's bullet goes to the
+// peer too, which decides its hits on Crustaceanz. The caller holds the write lock.
 func (a *Arena) spawnBullet(shooter uint32, x, y, angle float64) {
 	a.nextBullet++
-	a.bullets = append(a.bullets, bullet{
-		id:      a.nextBullet | shooter&CrustaceanBit,
-		shooter: shooter,
-		faction: factionOf(shooter),
-		x:       x,
-		y:       y,
-		angle:   angle,
-	})
+	b := bullet{id: a.nextBullet | shooter&CrustaceanBit, shooter: shooter, faction: factionOf(shooter), x: x, y: y, angle: angle}
+	a.bullets = append(a.bullets, b)
+	if b.faction == factionOf(0) {
+		a.emit(Event{Type: EventBullet, BulletID: b.id, ShooterID: shooter, X: x, Y: y, Angle: angle})
+	}
 }
 
 // moveBullets flies every bullet one step. A bullet stops at the first obstacle, at the arena's
@@ -309,8 +328,9 @@ func (a *Arena) moveBullets(dt float64) {
 	a.bullets = kept
 }
 
-// target finds the first Gopher of the other faction the bullet's path touches before stop.
-// Shielded and protected Gophers let bullets pass.
+// target finds the first Gopher the bullet's path touches before stop. Only Crustacean bullets hit
+// here: the Crustaceanz server decides hits on its own players. Shielded and protected Gophers let
+// bullets pass.
 func (a *Arena) target(b bullet, dx, dy, stop float64) *Fighter {
 	var victim *Fighter
 	stop = min(stop, 1)
@@ -326,9 +346,12 @@ func (a *Arena) target(b bullet, dx, dy, stop float64) *Fighter {
 	return victim
 }
 
+// hit damages one of our Gophers and tells the shooter's server, which awards the points. A
+// shooter on this server, only possible in tests, scores here.
 func (a *Arena) hit(b bullet, victim *Fighter) {
 	victim.hp = max(victim.hp-bulletDamage, 0)
 	a.award(b.shooter, hitPoints)
+	a.emit(Event{Type: EventHit, BulletID: b.id, ShooterID: b.shooter, VictimID: victim.ID})
 	if victim.hp > 0 {
 		return
 	}
@@ -337,6 +360,7 @@ func (a *Arena) hit(b bullet, victim *Fighter) {
 	victim.respawnAt = a.now + respawnDelay
 	victim.killer, victim.killerFaction = a.nameOf(b.shooter), factionName(b.faction)
 	a.award(b.shooter, killPoints)
+	a.emit(Event{Type: EventKill, ShooterID: b.shooter, VictimID: victim.ID})
 }
 
 func (a *Arena) award(shooter uint32, points uint32) {
@@ -354,10 +378,11 @@ func active(now, until float64) bool {
 	return now < until-timeSlack
 }
 
-// populate keeps Gopherz at BotsPerSide: bots join while humans are few and leave as humans arrive.
+// populate keeps Gopherz at max(BotsPerSide, humans on either side): bots join while humans are few,
+// leave as humans arrive, and match a crowded other side.
 func (a *Arena) populate() {
-	bots := a.count(true)
-	want := max(a.config.BotsPerSide-a.count(false), 0)
+	bots, humans := a.count(true), a.count(false)
+	want := max(a.config.BotsPerSide, humans, a.remoteHumans()) - humans
 
 	for ; bots < want; bots++ {
 		go a.runBot(a.add("", true))
@@ -414,6 +439,9 @@ func (a *Arena) respawn(p *Fighter) {
 // nameOf names a shooter for death notices. The caller holds a lock.
 func (a *Arena) nameOf(id uint32) string {
 	if p, ok := a.players[id]; ok && !p.Bot {
+		return p.Name
+	}
+	if p, ok := a.peer.players[id]; ok && p.Flags&FlagHuman != 0 {
 		return p.Name
 	}
 

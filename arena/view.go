@@ -20,10 +20,18 @@ func (a *Arena) view(p *Fighter) Frame {
 		f.Respawn = max(tenths(a.now, p.respawnAt), 1)
 	}
 
+	if a.linked() {
+		f.Flags |= FrameLinkUp
+	}
 	f.Players = append(f.Players, p.record(a.now))
 	for _, other := range a.players {
 		if other != p && other.alive {
 			f.Players = append(f.Players, other.record(a.now))
+		}
+	}
+	for _, mirror := range a.peer.players {
+		if mirror.HP > 0 {
+			f.Players = append(f.Players, mirror)
 		}
 	}
 	others := f.Players[1:]
@@ -38,9 +46,11 @@ func (a *Arena) view(p *Fighter) Frame {
 		return cmp.Compare(math.Hypot(x.X-p.x, x.Y-p.y), math.Hypot(y.X-p.x, y.Y-p.y))
 	})
 
-	for _, spot := range a.powerUps {
-		if spot.waiting {
-			f.PowerUps = append(f.PowerUps, PowerUp{ID: spot.id, Kind: spot.kind, X: spot.x, Y: spot.y})
+	for _, spots := range [][]powerUp{a.powerUps, a.peer.powerUps} {
+		for _, spot := range spots {
+			if spot.waiting {
+				f.PowerUps = append(f.PowerUps, PowerUp{ID: spot.id, Kind: spot.kind, X: spot.x, Y: spot.y})
+			}
 		}
 	}
 

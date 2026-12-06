@@ -1,7 +1,6 @@
 package gamesocket
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -48,17 +47,4 @@ func originPatterns(clientURL string) []string {
 	}
 
 	return []string{parsed.Host}
-}
-
-// Echo serves the link until Phase 4 replaces it. It writes every message it reads back to the same connection until the peer leaves.
-func Echo(ctx context.Context, conn *websocket.Conn) {
-	for {
-		kind, data, err := conn.Read(ctx)
-		if err != nil {
-			return
-		}
-		if err := conn.Write(ctx, kind, data); err != nil {
-			return
-		}
-	}
 }

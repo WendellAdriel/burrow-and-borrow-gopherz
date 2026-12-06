@@ -38,24 +38,19 @@ func (a *Arena) runBot(bot *Fighter) {
 	}
 }
 
-// decide aims at the nearest enemy in sight, or reports that the bot should wander. The caller
-// holds a lock.
+// decide aims at the nearest enemy in sight, mirrored from the link, or reports that the bot should
+// wander. The caller holds a lock.
 func (a *Arena) decide(bot *Fighter, heading float64) (Input, bool) {
-	var target *Fighter
-	nearest := botSight
-	for _, p := range a.players {
-		if !p.alive || factionOf(p.ID) == factionOf(bot.ID) {
-			continue
-		}
-		if d := math.Hypot(p.x-bot.x, p.y-bot.y); d < nearest {
-			target, nearest = p, d
+	nearest, aim := botSight, 0.0
+	for _, enemy := range a.peer.players {
+		if d := math.Hypot(enemy.X-bot.x, enemy.Y-bot.y); enemy.HP > 0 && d < nearest {
+			nearest, aim = d, math.Atan2(enemy.Y-bot.y, enemy.X-bot.x)
 		}
 	}
-	if target == nil {
+	if nearest == botSight {
 		return Input{MoveAngle: heading, MovePower: 255, AimAngle: heading}, true
 	}
 
-	aim := math.Atan2(target.y-bot.y, target.x-bot.x)
 	input := Input{Fire: true, AimAngle: aim, MoveAngle: aim, MovePower: 255}
 	if nearest < botKeepAway {
 		input.MoveAngle = aim + math.Pi/2
