@@ -17,7 +17,7 @@ func Index(r *web.Request) *web.Response {
 	rows, err := db.Table("battles").WhereEq("status", "finished").OrderByDesc("id").
 		SimplePaginate[battles.Row](r, r.Page(perPage))
 	if err != nil {
-		return web.Fail(err)
+		return withCORS(r, web.Fail(err))
 	}
 
 	list := make([]battles.Summary, 0, len(rows.Items()))
@@ -32,11 +32,11 @@ func Index(r *web.Request) *web.Response {
 func Show(r *web.Request) *web.Response {
 	id, err := r.PathInt("battle")
 	if err != nil {
-		return web.Fail(err)
+		return withCORS(r, web.Fail(err))
 	}
 	row, err := db.Table("battles").WhereEq("status", "finished").Find[battles.Row](r, id)
 	if err != nil {
-		return web.Fail(err)
+		return withCORS(r, web.Fail(err))
 	}
 
 	return withCORS(r, web.JSON(row.Detail()))

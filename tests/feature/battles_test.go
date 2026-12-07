@@ -84,7 +84,10 @@ func TestFinishedBattlesAreSavedWithTheirWinnerAndServed(t *testing.T) {
 		AssertJSONPath("winner", "gopherz").
 		AssertJSONPath("stats.factions.gopherz.kills", 12).
 		AssertJSONPath("timeline.1.minute", 1)
-	client.Get(fmt.Sprint("/battles/", hour+7200)).AssertStatus(http.StatusNotFound)
+	// The client is on another origin, so it can only tell a missing battle from a failure with CORS.
+	client.Get(fmt.Sprint("/battles/", hour+7200)).
+		AssertStatus(http.StatusNotFound).
+		AssertHeader("Access-Control-Allow-Origin", tests.ClientURL)
 	client.Get("/battles/nope").AssertStatus(http.StatusNotFound)
 }
 
