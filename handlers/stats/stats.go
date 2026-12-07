@@ -8,7 +8,7 @@ import (
 	"app/services"
 )
 
-// Show returns the shared arena's scores and meters so the client's landing page can show both factions.
+// Show returns the battle so far on both sides, so the client's watch page can show it.
 func Show(r *web.Request) *web.Response {
 	app := services.From(r.Context())
 

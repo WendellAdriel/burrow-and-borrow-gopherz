@@ -7,11 +7,14 @@ import (
 	"go.laravel.com/config"
 
 	"app/arena"
+	"app/battles"
 )
 
 type Services struct {
 	// Arena is the Gopherz side of the war.
 	Arena *arena.Arena
+	// Battles saves the war's battles to the database.
+	Battles *battles.Store
 	// ClientURL is where visitors land: the Burrow & Borrow watch page.
 	ClientURL string
 	// LinkSecret is shared with the Crustaceanz server to authenticate the server-to-server link.
@@ -30,6 +33,7 @@ func New(env *config.Env, app *laravel.App) Services {
 
 	return Services{
 		Arena:      world,
+		Battles:    battles.New(),
 		ClientURL:  env.String("CLIENT_URL", "https://burrow-and-borrow.laravel.cloud"),
 		LinkSecret: env.String("ARENA_LINK_SECRET", ""),
 		PeerURL:    env.String("PEER_URL", ""),

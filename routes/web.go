@@ -7,6 +7,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"app/handlers/battles"
 	"app/handlers/gamesocket"
 	"app/handlers/home"
 	"app/handlers/link"
@@ -22,6 +23,8 @@ func Game(route *routing.Router, cfg *config.Config) {
 	route.Get("/link/probe", link.Probe).Timeout(0)
 	route.Get("/stats", stats.Show)
 	route.Post("/troops", troops.Store)
+	route.Get("/battles", battles.Index)
+	route.Get("/battles/{battle}", battles.Show)
 
 	route.Fallback(func(*web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)

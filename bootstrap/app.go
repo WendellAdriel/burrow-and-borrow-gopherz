@@ -46,6 +46,18 @@ func Options() laravel.Options {
 				},
 			},
 			{
+				// Its own tick, so a slow database never holds up the war's step.
+				Name:        "battles-save",
+				Every:       time.Second,
+				Immediately: true,
+				When:        onServer,
+				Run: func(ctx context.Context) error {
+					app := services.From(ctx)
+
+					return app.Battles.Save(ctx, app.Arena)
+				},
+			},
+			{
 				Name:  "arena-link",
 				Every: time.Second,
 				When:  onServer,
