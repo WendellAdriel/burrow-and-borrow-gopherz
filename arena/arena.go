@@ -46,6 +46,18 @@ const (
 // ErrFull is returned by Reinforce when Gopherz already has its maximum of troops alive.
 var ErrFull = errors.New("arena: the side is full")
 
+// addCooldown is how long an IP address waits between the troops it adds.
+const addCooldown = time.Second
+
+// WaitError is returned by Reinforce when the address added a troop less than addCooldown ago.
+type WaitError struct {
+	RetryAfter time.Duration
+}
+
+func (e *WaitError) Error() string {
+	return "arena: one troop a second per address, retry in " + e.RetryAfter.String()
+}
+
 // Config sizes the war.
 type Config struct {
 	// BaseTroops is how many troops Gopherz always keeps alive.
@@ -81,6 +93,8 @@ type Arena struct {
 	nextBullet uint32
 	battle     battle
 	viewers    map[*viewer]struct{}
+	// added is when each address last added a troop, kept for addCooldown.
+	added map[string]time.Time
 
 	peer   peer
 	dialer dialer
@@ -120,6 +134,7 @@ func New(config Config) *Arena {
 		world:   world,
 		troops:  make(map[uint32]*Fighter),
 		viewers: make(map[*viewer]struct{}),
+		added:   make(map[string]time.Time),
 		sockets: sockets{byAddress: make(map[string]int)},
 	}
 	a.meter.measuredAt, a.meter.cpuTime = time.Now(), processCPUTime()
@@ -183,16 +198,32 @@ func (a *Arena) Step() {
 	a.meter.step(time.Since(started))
 }
 
-// Reinforce adds a viewer's troop to Gopherz, unless the side is at its cap.
-func (a *Arena) Reinforce() (Troop, error) {
+// Reinforce adds a troop to Gopherz for a viewer at address. It fails with a *WaitError when the
+// address added one less than a second ago, and with ErrFull when the side is at its cap.
+func (a *Arena) Reinforce(address string) (Troop, error) {
+	now := a.config.Now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	if since := now.Sub(a.added[address]); since < addCooldown {
+		return Troop{}, &WaitError{RetryAfter: addCooldown - since}
+	}
 	if a.alive() >= a.config.MaxTroops {
 		return Troop{}, ErrFull
 	}
+	for other, at := range a.added {
+		if now.Sub(at) >= addCooldown {
+			delete(a.added, other)
+		}
+	}
+	a.added[address] = now
 
 	return a.add(true).record(a.now), nil
+}
+
+// MaxTroops is the cap on Gopherz troops alive at once.
+func (a *Arena) MaxTroops() int {
+	return a.config.MaxTroops
 }
 
 // hour is the battle that should be running now: the start of the current UTC hour.

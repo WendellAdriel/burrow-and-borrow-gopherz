@@ -11,6 +11,7 @@ import (
 	"app/handlers/home"
 	"app/handlers/link"
 	"app/handlers/stats"
+	"app/handlers/troops"
 )
 
 func Game(route *routing.Router, cfg *config.Config) {
@@ -20,6 +21,7 @@ func Game(route *routing.Router, cfg *config.Config) {
 	route.Get("/link", link.Show).Timeout(0)
 	route.Get("/link/probe", link.Probe).Timeout(0)
 	route.Get("/stats", stats.Show)
+	route.Post("/troops", troops.Store)
 
 	route.Fallback(func(*web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)

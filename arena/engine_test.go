@@ -321,12 +321,12 @@ func TestBaseTroopsTopTheSideUpToTwentyWithoutRespawning(t *testing.T) {
 	}
 }
 
-func TestReinforcementsStopAtTheCap(t *testing.T) {
-	a := newArena(t, 3)
+func TestReinforcementsStopAtTheCapAndWaitASecondPerAddress(t *testing.T) {
+	a, c := newArenaAt(t, 3, time.Date(2026, 12, 7, 16, 30, 0, 0, time.UTC))
 	run(a, 0.05)
 
-	for range 2 {
-		troop, err := a.Reinforce()
+	for _, address := range []string{"10.0.0.1", "10.0.0.2"} {
+		troop, err := a.Reinforce(address)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -335,11 +335,29 @@ func TestReinforcementsStopAtTheCap(t *testing.T) {
 			t.Fatalf("troop %+v, want a protected reinforcement in the spawn zone", troop)
 		}
 	}
-	if _, err := a.Reinforce(); !errors.Is(err, ErrFull) {
-		t.Fatalf("a sixth troop: %v, want ErrFull at the cap of 5", err)
+
+	c.now = c.now.Add(400 * time.Millisecond)
+	var wait *WaitError
+	if _, err := a.Reinforce("10.0.0.1"); !errors.As(err, &wait) || wait.RetryAfter != 600*time.Millisecond {
+		t.Fatalf("a second troop 400 ms later: %v, want a wait of 600 ms", err)
 	}
-	if got := a.battle.totals; got.Fielded != 5 || got.Reinforcements != 2 {
-		t.Fatalf("%d fielded with %d reinforcements, want 5 with 2", got.Fielded, got.Reinforcements)
+	c.now = c.now.Add(600 * time.Millisecond)
+	if _, err := a.Reinforce("10.0.0.1"); !errors.Is(err, ErrFull) {
+		t.Fatalf("a sixth troop a second later: %v, want ErrFull at the cap of 5", err)
+	}
+	if got := a.battle.totals; got.Fielded != 5 || got.Reinforcements != 2 || got.PeakAlive != 5 {
+		t.Fatalf("%d fielded with %d reinforcements, peak %d, want 5 with 2, peak 5", got.Fielded, got.Reinforcements, got.PeakAlive)
+	}
+
+	a.mu.Lock()
+	for _, p := range a.troops {
+		p.alive = false
+
+		break
+	}
+	a.mu.Unlock()
+	if _, err := a.Reinforce("10.0.0.1"); err != nil {
+		t.Fatalf("an add right after a refused one: %v, want it to go through", err)
 	}
 }
 
