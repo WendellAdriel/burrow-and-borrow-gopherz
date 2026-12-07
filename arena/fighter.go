@@ -29,8 +29,10 @@ type Fighter struct {
 	speedUntil     float64
 	rapidUntil     float64
 	specialReadyAt float64
-	nextFireAt     float64
-	wasFiring      bool
+	// healCarry is healing short of a whole HP, kept for the next step.
+	healCarry  float64
+	nextFireAt float64
+	wasFiring  bool
 
 	input atomic.Pointer[Input]
 	wake  chan struct{}

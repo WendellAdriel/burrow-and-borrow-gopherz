@@ -106,7 +106,7 @@ func (a *Arena) receive(t LinkTick) {
 		switch e.Type {
 		case EventBullet:
 			if factionOf(e.ShooterID) == 1 {
-				a.bullets = append(a.bullets, bullet{id: e.BulletID, shooter: e.ShooterID, faction: 1, x: e.X, y: e.Y, angle: e.Angle})
+				a.bullets = append(a.bullets, bullet{id: e.BulletID, shooter: e.ShooterID, faction: 1, class: e.Class, x: e.X, y: e.Y, angle: e.Angle})
 			}
 		case EventClaim:
 			a.grant(e.PowerUpID, e.TroopID)
@@ -158,7 +158,7 @@ func (a *Arena) pickedUp(id uint8, troop uint32) {
 func (a *Arena) claim(p *Fighter) {
 	for i := range a.peer.powerUps {
 		spot := &a.peer.powerUps[i]
-		if !spot.waiting || math.Hypot(p.x-spot.x, p.y-spot.y) > troopRadius+powerUpRadius {
+		if !spot.waiting || math.Hypot(p.x-spot.x, p.y-spot.y) > classOf(p.Class).Radius+powerUpRadius {
 			continue
 		}
 		if _, pending := a.peer.claims[spot.id]; pending {

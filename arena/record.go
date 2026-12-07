@@ -95,6 +95,7 @@ func (r *reports) sum() *LinkStats {
 		s.Totals = addTotals(other.Totals, s.Totals)
 		s.Runtime = addRuntime(other.Runtime, s.Runtime)
 		s.Ace = betterAce(other.Ace, s.Ace)
+		s.ClassAces = betterAces(other.ClassAces, s.ClassAces)
 		s.Veteran = betterVeteran(other.Veteran, s.Veteran)
 	}
 
@@ -210,6 +211,13 @@ func (a *Arena) resumeRunning(r Record) {
 		ace.ID = 0
 		b.ace = betterAce(&ace, b.ace)
 	}
+	for c := range uint8(len(classes)) {
+		if saved := *r.Stats.ClassAces.at(c); saved != nil && saved.Faction == FactionGopherz {
+			ace := *saved
+			ace.ID = 0
+			*b.classAces.at(c) = betterAce(&ace, *b.classAces.at(c))
+		}
+	}
 	if saved := r.Stats.Veteran; saved != nil && saved.Faction == FactionGopherz {
 		veteran := *saved
 		veteran.ID = 0
@@ -242,6 +250,11 @@ func resumeOurs(saved, later Battle) Battle {
 	b.Runtime = map[Faction]Runtime{FactionGopherz: addRuntime(saved.Runtime[FactionGopherz], later.Runtime[FactionGopherz])}
 	if saved.Ace != nil && saved.Ace.Faction == FactionGopherz {
 		b.Ace = betterAce(saved.Ace, b.Ace)
+	}
+	for c := range uint8(len(classes)) {
+		if ace := *saved.ClassAces.at(c); ace != nil && ace.Faction == FactionGopherz {
+			*b.ClassAces.at(c) = betterAce(ace, *b.ClassAces.at(c))
+		}
 	}
 	if saved.Veteran != nil && saved.Veteran.Faction == FactionGopherz {
 		b.Veteran = betterVeteran(saved.Veteran, b.Veteran)
@@ -279,6 +292,11 @@ func savedPeer(r Record) (LinkStats, bool) {
 	if r.Stats.Veteran != nil && r.Stats.Veteran.Faction == FactionCrustaceanz {
 		theirs.Veteran = r.Stats.Veteran
 	}
+	for c := range uint8(len(classes)) {
+		if ace := *r.Stats.ClassAces.at(c); ace != nil && ace.Faction == FactionCrustaceanz {
+			*theirs.ClassAces.at(c) = ace
+		}
+	}
 
 	return theirs, r.PeerProcess != "" && theirs.Totals != (Totals{})
 }
@@ -297,6 +315,7 @@ func addTotals(earlier, later Totals) Totals {
 		Specials:       earlier.Specials + later.Specials,
 		SpecialEffect:  earlier.SpecialEffect + later.SpecialEffect,
 		PowerUps:       earlier.PowerUps + later.PowerUps,
+		Classes:        addClassTotals(earlier.Classes, later.Classes),
 	}
 	if t.Deaths > 0 {
 		lived := earlier.AverageLifespanSeconds*float64(earlier.Deaths) + later.AverageLifespanSeconds*float64(later.Deaths)

@@ -27,14 +27,14 @@ func (a *Arena) target(targets [][]*Fighter, b bullet, dx, dy, stop float64) *Fi
 
 	var victim *Fighter
 	stop = min(stop, 1)
-	left, right := min(b.x, b.x+dx)-troopRadius, max(b.x, b.x+dx)+troopRadius
-	top, bottom := min(b.y, b.y+dy)-troopRadius, max(b.y, b.y+dy)+troopRadius
+	left, right := min(b.x, b.x+dx)-maxRadius, max(b.x, b.x+dx)+maxRadius
+	top, bottom := min(b.y, b.y+dy)-maxRadius, max(b.y, b.y+dy)+maxRadius
 	a.world.eachCell(left, top, right, bottom, func(cell int) {
 		for _, p := range targets[cell] {
 			if !p.alive || active(a.now, p.protectedUntil) {
 				continue
 			}
-			if t := segmentCircle(b.x, b.y, dx, dy, p.x, p.y, troopRadius); t <= stop {
+			if t := segmentCircle(b.x, b.y, dx, dy, p.x, p.y, classOf(p.Class).Radius); t <= stop {
 				victim, stop = p, t
 			}
 		}

@@ -16,6 +16,12 @@ import (
 
 const enemy = CrustaceanBit | 7
 
+// A grunt's radius and HP.
+const (
+	troopRadius = 20.0
+	maxHP       = 100
+)
+
 var (
 	lane = [2]float64{500, 200}
 	// wallStart is 160 units left of the log at x 1802; a troop against it stops at x 1782.
@@ -48,15 +54,8 @@ func newArenaAt(t *testing.T, base int, at time.Time) (*Arena, *clock) {
 // place adds a Gopher with no goroutine, so only the test sets its input.
 func place(t *testing.T, a *Arena, x, y float64) *Fighter {
 	t.Helper()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.nextID++
-	p := newFighter(a.nextID, false)
-	p.x, p.y, p.hp, p.alive, p.bornAt, p.nextFireAt = x, y, maxHP, true, a.now, a.now
-	a.troops[p.ID] = p
-	a.battle.fielded(p)
 
-	return p
+	return placeAs(t, a, ClassGrunt, x, y)
 }
 
 // run steps the world at the real tick rate for the given number of seconds.

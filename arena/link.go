@@ -34,6 +34,9 @@ type Event struct {
 	PowerUpID uint8
 	X, Y      float64
 	Angle     float64
+	// Class and Flags are the shooter's when a bullet is fired.
+	Class uint8
+	Flags uint8
 }
 
 // LinkTick is what one server tells the other each tick: its own faction's troops and events.
@@ -115,6 +118,7 @@ func appendEvent(buf []byte, e *Event) []byte {
 		buf = binary.LittleEndian.AppendUint32(buf, e.BulletID)
 		buf = binary.LittleEndian.AppendUint32(buf, e.ShooterID)
 		buf = appendAngle(appendPosition(appendPosition(buf, e.X), e.Y), e.Angle)
+		buf = append(buf, e.Class, e.Flags)
 	case EventSpecial:
 		buf = binary.LittleEndian.AppendUint32(buf, e.TroopID)
 	case EventClaim, EventPickup:
@@ -136,6 +140,7 @@ func (r *reader) event() Event {
 	case EventBullet:
 		e.BulletID, e.ShooterID = r.u32(), r.u32()
 		e.X, e.Y, e.Angle = r.position(), r.position(), r.angle()
+		e.Class, e.Flags = r.u8(), r.u8()
 	case EventSpecial:
 		e.TroopID = r.u32()
 	case EventClaim, EventPickup:

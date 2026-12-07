@@ -136,7 +136,7 @@ func (a *Arena) linkStats(final bool) LinkStats {
 
 	return LinkStats{
 		Type: "stats", Battle: a.battle.id, Process: a.process, Final: final,
-		Totals: totals, Ace: a.battle.ace, Veteran: a.battle.veteran,
+		Totals: totals, Ace: a.battle.ace, ClassAces: a.battle.classAces, Veteran: a.battle.veteran,
 		Viewers: len(a.viewers), Meter: a.Meter(), Runtime: a.battle.runtime, Lead: &lead,
 	}
 }
@@ -155,7 +155,7 @@ func (a *Arena) ours() Battle {
 		LinkUp: a.linked(), Viewers: len(a.viewers),
 		LeadChanges: a.battle.lead.Changes, BiggestLead: a.battle.lead.Biggest,
 		Factions: map[Faction]Totals{FactionGopherz: ours, FactionCrustaceanz: {}},
-		Ace:      a.battle.ace, Veteran: a.battle.veteran,
+		Ace:      a.battle.ace, ClassAces: a.battle.classAces, Veteran: a.battle.veteran,
 		Runtime: map[Faction]Runtime{FactionGopherz: a.battle.runtime},
 		Meters:  map[Faction]Meter{FactionGopherz: a.Meter()},
 	}
@@ -179,6 +179,7 @@ func withPeer(b Battle, theirs *LinkStats, linked bool) Battle {
 	b.Runtime = map[Faction]Runtime{FactionGopherz: b.Runtime[FactionGopherz], FactionCrustaceanz: theirs.Runtime}
 	b.Viewers += theirs.Viewers
 	b.Ace = betterAce(b.Ace, theirs.Ace)
+	b.ClassAces = betterAces(b.ClassAces, theirs.ClassAces)
 	b.Veteran = betterVeteran(b.Veteran, theirs.Veteran)
 	if linked {
 		b.Meters = map[Faction]Meter{FactionGopherz: b.Meters[FactionGopherz], FactionCrustaceanz: theirs.Meter}

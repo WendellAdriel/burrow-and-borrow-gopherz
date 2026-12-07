@@ -203,3 +203,33 @@ func TestAResumedHeroKeepsItsTagButMarksNoTroop(t *testing.T) {
 		t.Fatalf("ace %+v, want GO-7 with no troop ID", ace)
 	}
 }
+
+func TestResumingACheckpointKeepsPerClassTotalsAndAcesOfBothSides(t *testing.T) {
+	a := newArena(t, 0)
+	gopher := &Ace{Tag: "Brave Gopher", Faction: FactionGopherz, Class: "heavy", Kills: 4, At: 10}
+	crab := &Ace{ID: enemy, Tag: "Calm Crab", Faction: FactionCrustaceanz, Class: "sniper", Kills: 6, At: 20}
+	var ours, theirs PerClass[ClassTotals]
+	ours.Heavy, theirs.Sniper = ClassTotals{Fielded: 2, Kills: 4, Deaths: 1}, ClassTotals{Fielded: 3, Kills: 6}
+	a.Resume(Record{
+		Stats: Battle{
+			ID: a.battle.id,
+			Factions: map[Faction]Totals{
+				FactionGopherz:     {Kills: 4, Deaths: 6, Classes: ours},
+				FactionCrustaceanz: {Kills: 6, Deaths: 4, Classes: theirs},
+			},
+			Ace:       crab,
+			ClassAces: PerClass[*Ace]{Heavy: gopher, Sniper: crab},
+		},
+		PeerProcess: "gone",
+	})
+
+	a.mu.Lock()
+	b := a.merged()
+	a.mu.Unlock()
+	if b.Factions[FactionGopherz].Classes.Heavy.Kills != 4 || b.Factions[FactionCrustaceanz].Classes.Sniper.Kills != 6 {
+		t.Fatalf("per class %+v, want both sides' saved class totals", b.Factions)
+	}
+	if b.ClassAces.Heavy == nil || b.ClassAces.Heavy.Tag != "Brave Gopher" || b.ClassAces.Sniper == nil || b.ClassAces.Sniper.Tag != "Calm Crab" {
+		t.Fatalf("class aces %+v, want the saved heavy Gopher and sniper Crab", b.ClassAces)
+	}
+}

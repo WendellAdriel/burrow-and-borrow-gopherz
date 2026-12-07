@@ -42,6 +42,8 @@ type vectorEvent struct {
 	X         float64 `json:"x"`
 	Y         float64 `json:"y"`
 	Angle     float64 `json:"angle"`
+	Class     uint8   `json:"class"`
+	Flags     uint8   `json:"flags"`
 }
 
 type vectorTick struct {
@@ -60,7 +62,7 @@ func (v vectorTick) tick() LinkTick {
 	for i, e := range v.Events {
 		tick.Events[i] = Event{
 			Type: eventTypes[e.Type], BulletID: e.BulletID, ShooterID: e.ShooterID, VictimID: e.VictimID,
-			TroopID: e.TroopID, PowerUpID: e.PowerUpID, X: e.X, Y: e.Y, Angle: e.Angle,
+			TroopID: e.TroopID, PowerUpID: e.PowerUpID, X: e.X, Y: e.Y, Angle: e.Angle, Class: e.Class, Flags: e.Flags,
 		}
 	}
 	if len(tick.Troops) == 0 {

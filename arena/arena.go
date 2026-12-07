@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -17,16 +18,9 @@ import (
 const (
 	TickRate = 20
 
-	troopRadius     = 20.0
-	troopSpeed      = 260.0
-	maxHP           = 100
 	spawnProtection = 2.0
 
-	bulletSpeed   = 900.0
-	bulletRange   = 900.0
-	bulletDamage  = 20
-	fireInterval  = 0.25
-	rapidInterval = 0.125
+	bulletSpeed = 900.0
 
 	specialCooldown = 15.0
 	burstBullets    = 12
@@ -113,6 +107,8 @@ type Arena struct {
 type bullet struct {
 	id, shooter uint32
 	faction     uint8
+	// class is the shooter's, which sets the bullet's range and damage.
+	class       uint8
 	x, y, angle float64
 	traveled    float64
 }
@@ -225,7 +221,7 @@ func (a *Arena) Reinforce(address string) (Troop, error) {
 	}
 	a.added[address] = now
 
-	return a.add(true).record(a.now), nil
+	return a.add(ClassGrunt, true).record(a.now), nil
 }
 
 // MaxTroops is the cap on Gopherz troops alive at once.
@@ -255,6 +251,7 @@ func (a *Arena) advance(dt float64) {
 	for _, p := range a.troops {
 		a.update(p, dt)
 	}
+	a.heal(dt)
 	a.moveBullets(dt)
 
 	for i := range a.powerUps {
@@ -272,13 +269,14 @@ func (a *Arena) update(p *Fighter, dt float64) {
 		return
 	}
 
+	class := classOf(p.Class)
 	input := p.Input()
 	if input.MovePower > 0 {
-		speed := troopSpeed * float64(input.MovePower) / 255
+		speed := class.Speed * float64(input.MovePower) / 255
 		if active(a.now, p.speedUntil) {
 			speed *= speedBoost
 		}
-		p.x, p.y = a.world.push(p.x+math.Cos(input.MoveAngle)*speed*dt, p.y+math.Sin(input.MoveAngle)*speed*dt, troopRadius)
+		p.x, p.y = a.world.push(p.x+math.Cos(input.MoveAngle)*speed*dt, p.y+math.Sin(input.MoveAngle)*speed*dt, class.Radius)
 	}
 	p.angle = input.AimAngle
 
@@ -291,7 +289,7 @@ func (a *Arena) update(p *Fighter, dt float64) {
 		a.emit(Event{Type: EventSpecial, TroopID: p.ID})
 		for i := range burstBullets {
 			angle := p.angle - burstSpread/2 + float64(i)*burstSpread/(burstBullets-1)
-			a.spawnBullet(p.ID, p.x+math.Cos(angle)*troopRadius, p.y+math.Sin(angle)*troopRadius, angle, true)
+			a.spawnBullet(p, p.x+math.Cos(angle)*class.Radius, p.y+math.Sin(angle)*class.Radius, angle, true)
 		}
 	}
 }
@@ -304,22 +302,23 @@ func (a *Arena) fire(p *Fighter, held bool) {
 		return
 	}
 
-	interval := fireInterval
+	class := classOf(p.Class)
+	interval := class.FireInterval
 	if active(a.now, p.rapidUntil) {
-		interval = rapidInterval
+		interval /= 2
 	}
 	base := p.nextFireAt
 	if !p.wasFiring {
 		base = a.now
 	}
 	p.nextFireAt = base + interval
-	a.spawnBullet(p.ID, p.x+math.Cos(p.angle)*troopRadius, p.y+math.Sin(p.angle)*troopRadius, p.angle, false)
+	a.spawnBullet(p, p.x+math.Cos(p.angle)*class.Radius, p.y+math.Sin(p.angle)*class.Radius, p.angle, false)
 }
 
 func (a *Arena) pickUp(p *Fighter) {
 	for i := range a.powerUps {
 		spot := &a.powerUps[i]
-		if !spot.waiting || math.Hypot(p.x-spot.x, p.y-spot.y) > troopRadius+powerUpRadius {
+		if !spot.waiting || math.Hypot(p.x-spot.x, p.y-spot.y) > classOf(p.Class).Radius+powerUpRadius {
 			continue
 		}
 		spot.waiting = false
@@ -341,14 +340,15 @@ func (a *Arena) apply(p *Fighter, kind uint8) {
 
 // spawnBullet fires one of our troops' bullets and sends it to the peer, which decides its hits on
 // Crustaceanz. The caller holds the write lock.
-func (a *Arena) spawnBullet(shooter uint32, x, y, angle float64, burst bool) {
+func (a *Arena) spawnBullet(p *Fighter, x, y, angle float64, burst bool) {
 	a.nextBullet++
-	a.bullets = append(a.bullets, bullet{id: a.nextBullet, shooter: shooter, x: x, y: y, angle: angle})
+	flags := p.flags(a.now)
+	a.bullets = append(a.bullets, bullet{id: a.nextBullet, shooter: p.ID, class: p.Class, x: x, y: y, angle: angle})
 	a.battle.totals.Shots++
 	if burst {
 		a.battle.bursts[a.nextBullet] = a.now + burstMemory
 	}
-	a.emit(Event{Type: EventBullet, BulletID: a.nextBullet, ShooterID: shooter, X: x, Y: y, Angle: angle})
+	a.emit(Event{Type: EventBullet, BulletID: a.nextBullet, ShooterID: p.ID, X: x, Y: y, Angle: angle, Class: p.Class, Flags: flags})
 }
 
 // moveBullets flies every bullet one step. A bullet stops at the first obstacle, at the arena's
@@ -357,7 +357,8 @@ func (a *Arena) moveBullets(dt float64) {
 	targets := a.grid()
 	kept := a.bullets[:0]
 	for _, b := range a.bullets {
-		step := min(bulletSpeed*dt, bulletRange-b.traveled)
+		reach := classOf(b.class).Range
+		step := min(bulletSpeed*dt, reach-b.traveled)
 		dx, dy := math.Cos(b.angle)*step, math.Sin(b.angle)*step
 		stop := a.world.trace(b.x, b.y, dx, dy)
 
@@ -370,7 +371,7 @@ func (a *Arena) moveBullets(dt float64) {
 		}
 
 		b.x, b.y, b.traveled = b.x+dx, b.y+dy, b.traveled+step
-		if b.traveled < bulletRange-timeSlack {
+		if b.traveled < reach-timeSlack {
 			kept = append(kept, b)
 		}
 	}
@@ -380,7 +381,7 @@ func (a *Arena) moveBullets(dt float64) {
 
 // hit damages one of our Gophers and tells the shooter's server, which counts the hit and the kill.
 func (a *Arena) hit(b bullet, victim *Fighter) {
-	victim.hp = max(victim.hp-bulletDamage, 0)
+	victim.hp -= min(victim.hp, classOf(b.class).Damage)
 	a.emit(Event{Type: EventHit, BulletID: b.id, ShooterID: b.shooter, VictimID: victim.ID})
 	if victim.hp > 0 {
 		return
@@ -413,7 +414,8 @@ func (a *Arena) bury() {
 // them while the side is short.
 func (a *Arena) populate() {
 	for alive := a.alive(); alive < a.config.BaseTroops; alive++ {
-		a.add(false)
+		a.add(baseRotation[a.battle.based%len(baseRotation)], false)
+		a.battle.based++
 	}
 }
 
@@ -428,14 +430,17 @@ func (a *Arena) alive() int {
 	return n
 }
 
-// add puts a new troop in the Gopherz spawn zone with spawn protection and starts its goroutine.
-func (a *Arena) add(reinforcement bool) *Fighter {
+// add puts a new troop of the class in the Gopherz spawn zone with spawn protection and starts its
+// goroutine.
+func (a *Arena) add(class uint8, reinforcement bool) *Fighter {
 	a.nextID++
 	p := newFighter(a.nextID, reinforcement)
+	p.Class = class
+	radius := classOf(class).Radius
 	zone := a.world.Spawns[string(FactionGopherz)]
-	p.x = zone.X + troopRadius + rand.Float64()*(zone.W-2*troopRadius)
-	p.y = zone.Y + troopRadius + rand.Float64()*(zone.H-2*troopRadius)
-	p.hp, p.alive, p.bornAt = maxHP, true, a.now
+	p.x = zone.X + radius + rand.Float64()*(zone.W-2*radius)
+	p.y = zone.Y + radius + rand.Float64()*(zone.H-2*radius)
+	p.hp, p.alive, p.bornAt = classOf(class).HP, true, a.now
 	p.protectedUntil, p.nextFireAt = a.now+spawnProtection, a.now
 	a.troops[p.ID] = p
 	a.battle.fielded(p)
@@ -479,4 +484,34 @@ func (a *Arena) endBattle(next int64) {
 
 func factionOf(id uint32) uint8 {
 	return uint8(id >> 31)
+}
+
+// heal lets every living Medic heal the other living Gophers within healRange. A troop near several
+// Medics still heals at one Medic's rate. The caller holds the write lock.
+func (a *Arena) heal(dt float64) {
+	var medics []*Fighter
+	for _, p := range a.troops {
+		if p.alive && p.Class == ClassMedic {
+			medics = append(medics, p)
+		}
+	}
+	if len(medics) == 0 {
+		return
+	}
+
+	for _, p := range a.troops {
+		top := classOf(p.Class).HP
+		if !p.alive || p.hp >= top {
+			p.healCarry = 0
+
+			continue
+		}
+		if !slices.ContainsFunc(medics, func(m *Fighter) bool { return m != p && math.Hypot(m.x-p.x, m.y-p.y) <= healRange }) {
+			continue
+		}
+		p.healCarry += healRate * dt
+		whole := math.Floor(p.healCarry + timeSlack)
+		p.healCarry -= whole
+		p.hp = uint8(min(float64(p.hp)+whole, float64(top)))
+	}
 }

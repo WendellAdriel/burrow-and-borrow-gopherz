@@ -41,18 +41,19 @@ type Meter struct {
 
 // Totals are one faction's numbers in a battle.
 type Totals struct {
-	Alive                  int     `json:"alive"`
-	PeakAlive              int     `json:"peakAlive"`
-	Fielded                int     `json:"fielded"`
-	Reinforcements         int     `json:"reinforcements"`
-	Kills                  int     `json:"kills"`
-	Deaths                 int     `json:"deaths"`
-	Shots                  int     `json:"shots"`
-	Hits                   int     `json:"hits"`
-	Specials               int     `json:"specials"`
-	SpecialEffect          int     `json:"specialEffect"`
-	PowerUps               int     `json:"powerUps"`
-	AverageLifespanSeconds float64 `json:"averageLifespanSeconds"`
+	Alive                  int                   `json:"alive"`
+	PeakAlive              int                   `json:"peakAlive"`
+	Fielded                int                   `json:"fielded"`
+	Reinforcements         int                   `json:"reinforcements"`
+	Kills                  int                   `json:"kills"`
+	Deaths                 int                   `json:"deaths"`
+	Shots                  int                   `json:"shots"`
+	Hits                   int                   `json:"hits"`
+	Specials               int                   `json:"specials"`
+	SpecialEffect          int                   `json:"specialEffect"`
+	PowerUps               int                   `json:"powerUps"`
+	AverageLifespanSeconds float64               `json:"averageLifespanSeconds"`
+	Classes                PerClass[ClassTotals] `json:"classes"`
 }
 
 // Runtime is one server's meter over a battle: peaks and averages.
@@ -72,6 +73,7 @@ type Ace struct {
 	ID      uint32  `json:"id"`
 	Tag     string  `json:"tag"`
 	Faction Faction `json:"faction"`
+	Class   string  `json:"class"`
 	Kills   int     `json:"kills"`
 	At      float64 `json:"at"`
 }
@@ -106,6 +108,7 @@ type Battle struct {
 	BiggestLead          *Lead               `json:"biggestLead"`
 	Factions             map[Faction]Totals  `json:"factions"`
 	Ace                  *Ace                `json:"ace"`
+	ClassAces            PerClass[*Ace]      `json:"classAces"`
 	Veteran              *Veteran            `json:"veteran"`
 	Runtime              map[Faction]Runtime `json:"runtime"`
 	Meters               map[Faction]Meter   `json:"meters"`
@@ -140,15 +143,16 @@ type LeadCount struct {
 // LinkStats is one faction's battle so far, sent over the link once a second and once more, Final,
 // when the battle ends.
 type LinkStats struct {
-	Type    string     `json:"type"`
-	Battle  int64      `json:"battle"`
-	Process string     `json:"process"`
-	Final   bool       `json:"final"`
-	Totals  Totals     `json:"totals"`
-	Ace     *Ace       `json:"ace"`
-	Veteran *Veteran   `json:"veteran"`
-	Viewers int        `json:"viewers"`
-	Meter   Meter      `json:"meter"`
-	Runtime Runtime    `json:"runtime"`
-	Lead    *LeadCount `json:"lead,omitempty"`
+	Type      string         `json:"type"`
+	Battle    int64          `json:"battle"`
+	Process   string         `json:"process"`
+	Final     bool           `json:"final"`
+	Totals    Totals         `json:"totals"`
+	Ace       *Ace           `json:"ace"`
+	ClassAces PerClass[*Ace] `json:"classAces"`
+	Veteran   *Veteran       `json:"veteran"`
+	Viewers   int            `json:"viewers"`
+	Meter     Meter          `json:"meter"`
+	Runtime   Runtime        `json:"runtime"`
+	Lead      *LeadCount     `json:"lead,omitempty"`
 }

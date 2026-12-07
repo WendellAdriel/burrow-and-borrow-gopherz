@@ -13,7 +13,10 @@ type battle struct {
 	totals      Totals
 	lifespanSum float64
 	ace         *Ace
+	classAces   PerClass[*Ace]
 	veteran     *Veteran
+	// based counts the base troops fielded, which picks each one's class from baseRotation.
+	based int
 	// tallies are the kills of every troop fielded in this battle, kept after it dies, since its
 	// last bullets can still kill. A shooter missing here fought in an earlier battle.
 	tallies map[uint32]*tally
@@ -40,6 +43,7 @@ type battle struct {
 
 type tally struct {
 	tag   string
+	class uint8
 	kills int
 }
 
@@ -48,8 +52,9 @@ func newBattle(id int64) battle {
 }
 
 func (b *battle) fielded(p *Fighter) {
-	b.tallies[p.ID] = &tally{tag: p.Tag()}
+	b.tallies[p.ID] = &tally{tag: p.Tag(), class: p.Class}
 	b.totals.Fielded++
+	b.totals.Classes.at(p.Class).Fielded++
 	if p.Reinforcement {
 		b.totals.Reinforcements++
 	}
@@ -64,6 +69,7 @@ func (a *Arena) seconds() float64 {
 func (a *Arena) died(p *Fighter) {
 	b := &a.battle
 	b.totals.Deaths++
+	b.totals.Classes.at(p.Class).Deaths++
 	b.lifespanSum += a.now - p.bornAt
 	b.totals.AverageLifespanSeconds = b.lifespanSum / float64(b.totals.Deaths)
 	a.checkVeteran(p)
@@ -83,8 +89,13 @@ func (a *Arena) scored(shooter, bulletID uint32) {
 		b.totals.SpecialEffect++
 	}
 	t.kills++
+	b.totals.Classes.at(t.class).Kills++
+	ace := &Ace{ID: shooter, Tag: t.tag, Faction: FactionGopherz, Class: classOf(t.class).Name, Kills: t.kills, At: a.seconds()}
 	if b.ace == nil || t.kills > b.ace.Kills {
-		b.ace = &Ace{ID: shooter, Tag: t.tag, Faction: FactionGopherz, Kills: t.kills, At: a.seconds()}
+		b.ace = ace
+	}
+	if best := b.classAces.at(t.class); *best == nil || t.kills > (*best).Kills {
+		*best = ace
 	}
 	b.countLead(b.totals.Kills, b.totals.Deaths)
 }
