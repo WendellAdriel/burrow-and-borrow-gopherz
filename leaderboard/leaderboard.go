@@ -25,6 +25,9 @@ const (
 	loadWait = 2 * time.Second
 	// loadTimeout leaves room for a sleeping database to wake up.
 	loadTimeout = 10 * time.Second
+	// retryAfter is how long a failed load waits before the next try, so a database that is down
+	// doesn't make every lobby visit wait loadWait.
+	retryAfter = 30 * time.Second
 )
 
 // Entry is one player's best score on one faction.
@@ -48,6 +51,8 @@ type Board struct {
 	loaded  bool
 	// loading is closed when the load in progress finishes, and nil when none is running.
 	loading chan struct{}
+	// failedAt is when the last load failed.
+	failedAt time.Time
 }
 
 // New returns an empty board.
@@ -86,10 +91,10 @@ func (b *Board) Top(ctx context.Context) []Entry {
 // Save writes the entries that changed since the last save, keeping each player's best score.
 // Entries that fail to save are tried again next time.
 func (b *Board) Save(ctx context.Context) error {
+	entries := b.takeUnsaved()
 	if config.From(ctx).Database.URL == "" {
 		return nil
 	}
-	entries := b.takeUnsaved()
 	if len(entries) == 0 {
 		return nil
 	}
@@ -121,7 +126,7 @@ func (b *Board) load(ctx context.Context) <-chan struct{} {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	if b.loaded || config.From(ctx).Database.URL == "" {
+	if b.loaded || config.From(ctx).Database.URL == "" || time.Since(b.failedAt) < retryAfter {
 		return nil
 	}
 	if b.loading != nil {
@@ -130,8 +135,14 @@ func (b *Board) load(ctx context.Context) <-chan struct{} {
 
 	done := make(chan struct{})
 	b.loading = done
+	// Not laravel.Background: that would leave the test's database transaction behind.
 	go func() {
 		defer close(done)
+		defer func() {
+			if err := recover(); err != nil {
+				slog.ErrorContext(ctx, "Loading the hall of fame panicked.", "panic", err)
+			}
+		}()
 
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loadTimeout)
 		defer cancel()
@@ -142,6 +153,7 @@ func (b *Board) load(ctx context.Context) <-chan struct{} {
 
 		b.loading = nil
 		if err != nil {
+			b.failedAt = time.Now()
 			slog.WarnContext(ctx, "The hall of fame couldn't be loaded.", "error", err)
 
 			return

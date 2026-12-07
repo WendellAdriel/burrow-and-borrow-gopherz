@@ -11,7 +11,7 @@ func createScoresTable(ctx context.Context) error {
 		table.ID()
 		table.String("name").Length(16)
 		table.String("faction").Length(16)
-		table.Integer("score")
+		table.BigInteger("score")
 		table.Unique("name", "faction")
 	})
 }

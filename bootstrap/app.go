@@ -60,6 +60,8 @@ func Options() laravel.Options {
 				Name:  "leaderboard-save",
 				Every: 10 * time.Second,
 				When:  onServer,
+				// A deploy stops the process, so the last scores are saved on the way out.
+				RunOnShutdown: true,
 				Run: func(ctx context.Context) error {
 					return services.From(ctx).Leaderboard.Save(ctx)
 				},
