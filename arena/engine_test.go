@@ -2,6 +2,7 @@ package arena
 
 import (
 	"cmp"
+	"errors"
 	"math"
 	"slices"
 	"testing"
@@ -290,18 +291,32 @@ func TestAFrameListsTheReceivingPlayerFirstThenTheNearest(t *testing.T) {
 func TestJoinNamesAreCleaned(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"  Ada  ", "Ada"},
-		{"   ", "Nameless gopher"},
+		{"   ", ""},
 		{"aaaaaaaaaaaaaaaë", "aaaaaaaaaaaaaaa"},
-		{"sh1t head", "Nameless gopher"},
-		{"f u c k", "Nameless gopher"},
-		{"fu2ck", "Nameless gopher"},
+		{"sh1t head", ""},
+		{"f u c k", ""},
+		{"fu2ck", ""},
 		{"Push It", "Push It"},
 		{"Scunthorpe", "Scunthorpe"},
-		{"Kevin's big dicky", "Nameless gopher"},
+		{"Kevin's big dicky", ""},
 	} {
 		if got := CleanName(c.in); got != c.want {
 			t.Errorf("CleanName(%q) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+func TestAJoinWithNoUsableNameIsRefusedAndHoldsNoSeat(t *testing.T) {
+	a := New(Config{BotsPerSide: 2, MaxPlayers: 1, MaxPerAddress: 5})
+	t.Cleanup(a.Close)
+
+	for _, name := range []string{"", "   ", "\x00\x01", "sh1t head"} {
+		if _, err := a.Join(name); !errors.Is(err, ErrNoName) {
+			t.Fatalf("Join(%q) = %v, want ErrNoName", name, err)
+		}
+	}
+	if _, err := a.Join("Ada"); err != nil {
+		t.Fatalf("Join(Ada) after the refusals = %v, want a seat", err)
 	}
 }
 
@@ -389,15 +404,11 @@ func TestMeasureHandsNamedHumansOfBothFactionsToTheHallOfFame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Join(""); err != nil {
-		t.Fatal(err)
-	}
 	a.Step()
 	a.mu.Lock()
 	ada.score = 31
 	a.peer.scores = []LinkScore{
 		{ID: CrustaceanBit | 1, Name: "Ferris", Score: 12},
-		{ID: CrustaceanBit | 2, Name: "Nameless crab", Score: 40},
 		{ID: CrustaceanBit | 3, Name: "Ferris #3", Score: 50, Bot: true},
 	}
 	a.mu.Unlock()

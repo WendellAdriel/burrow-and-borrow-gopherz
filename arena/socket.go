@@ -66,6 +66,9 @@ func (a *Arena) Serve(ctx context.Context, conn *websocket.Conn) error {
 	if errors.Is(err, ErrFull) {
 		return conn.Close(websocket.StatusTryAgainLater, "the arena is full, try again soon")
 	}
+	if errors.Is(err, ErrNoName) {
+		return conn.Close(websocket.StatusPolicyViolation, "pick a name to play")
+	}
 	if err != nil {
 		return err
 	}

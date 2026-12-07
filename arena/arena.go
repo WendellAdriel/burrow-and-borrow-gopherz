@@ -50,6 +50,9 @@ const (
 // ErrFull is returned by Join when the arena already holds its maximum number of humans.
 var ErrFull = errors.New("arena: full")
 
+// ErrNoName is returned by Join when nothing usable is left of the name: it is blank or offensive.
+var ErrNoName = errors.New("arena: no name")
+
 // Config sizes the arena.
 type Config struct {
 	// BotsPerSide is the headcount bots keep Gopherz at. Humans on either side push it higher.
@@ -134,6 +137,10 @@ func New(config Config) *Arena {
 
 // Join adds a human Gopher at the faction's spawn zone.
 func (a *Arena) Join(name string) (*Fighter, error) {
+	name = CleanName(name)
+	if name == "" {
+		return nil, ErrNoName
+	}
 	if int(a.humans.Add(1)) > a.config.MaxPlayers {
 		a.humans.Add(-1)
 
@@ -143,7 +150,7 @@ func (a *Arena) Join(name string) (*Fighter, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	p := a.add(CleanName(name), false)
+	p := a.add(name, false)
 
 	return p, nil
 }

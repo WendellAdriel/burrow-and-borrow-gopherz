@@ -79,6 +79,19 @@ func TestOneAddressCannotHoldMoreSocketsThanItsShare(t *testing.T) {
 	}
 }
 
+func TestAJoinWithNoNameIsClosedWithAReason(t *testing.T) {
+	server, _ := tests.Server(t, nil)
+	conn := open(t, server.URL)
+	write(t, conn, websocket.MessageText, []byte(`{"type":"join","name":"  "}`))
+
+	_, _, err := conn.Read(t.Context())
+
+	var closed websocket.CloseError
+	if !errors.As(err, &closed) || closed.Code != websocket.StatusPolicyViolation || closed.Reason != "pick a name to play" {
+		t.Fatalf("closed with %v, want 1008 pick a name to play", err)
+	}
+}
+
 func TestOneAddressMayHoldTwentyGames(t *testing.T) {
 	server, _ := tests.Server(t, nil)
 	for range 20 {

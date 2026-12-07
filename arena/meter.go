@@ -120,7 +120,7 @@ func (a *Arena) meterMessages() [][]byte {
 }
 
 // tally counts both factions and ranks the top scorers across the arena, filling in m's
-// headcount. It also returns every human who picked a name. The caller holds the write lock.
+// headcount. It also returns every human, for the hall of fame. The caller holds the write lock.
 func (a *Arena) tally(m *Meter) (Scores, Stats, []Leader) {
 	ours := FactionScore{Players: len(a.players)}
 	top := make([]Leader, 0, len(a.players)+len(a.peer.scores))
@@ -144,7 +144,7 @@ func (a *Arena) tally(m *Meter) (Scores, Stats, []Leader) {
 	}
 
 	named := slices.DeleteFunc(slices.Clone(top), func(l Leader) bool {
-		return l.Bot || l.Name == anonymousName || l.Name == peerAnonymousName
+		return l.Bot
 	})
 	slices.SortFunc(top, func(x, y Leader) int {
 		return cmp.Or(cmp.Compare(y.Score, x.Score), cmp.Compare(x.Faction, y.Faction), cmp.Compare(x.Name, y.Name))

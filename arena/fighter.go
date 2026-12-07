@@ -7,12 +7,6 @@ import (
 	"unicode"
 )
 
-// anonymousName is shown for players who pick no name.
-const anonymousName = "Nameless gopher"
-
-// peerAnonymousName is what the Crustaceanz server shows for crabs that pick no name.
-const peerAnonymousName = "Nameless crab"
-
 // Fighter is one Gopher in the arena. Its goroutine sets its input and the arena's step moves it,
 // so its state is guarded by the arena's lock while input is a lock-free atomic.
 type Fighter struct {
@@ -94,9 +88,9 @@ func (p *Fighter) record(now float64) Player {
 	return Player{ID: p.ID, X: p.x, Y: p.y, Angle: p.angle, HP: p.hp, Flags: p.flags(now), Name: p.Name}
 }
 
-// CleanName trims a join name, drops control characters, cuts it to MaxNameBytes without splitting a
-// character, and falls back to a placeholder name when nothing is left or the cut name is offensive.
-// The cut comes first because it can turn a clean name into an offensive one.
+// CleanName trims a join name, drops control characters, and cuts it to MaxNameBytes without
+// splitting a character. It returns "" when nothing is left or the cut name is offensive. The cut
+// comes first because it can turn a clean name into an offensive one.
 func CleanName(name string) string {
 	name = strings.TrimSpace(CutName(strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -105,8 +99,8 @@ func CleanName(name string) string {
 
 		return r
 	}, name))))
-	if name == "" || isOffensive(name) {
-		return anonymousName
+	if isOffensive(name) {
+		return ""
 	}
 
 	return name
