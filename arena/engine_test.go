@@ -1,7 +1,9 @@
 package arena
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"testing"
 	"time"
 )
@@ -376,5 +378,40 @@ func TestAMessageBudgetAllowsABurstThenRefillsAtSixtyASecond(t *testing.T) {
 	}
 	if got := spendAll(&b, start.Add(time.Hour)); got != 200 {
 		t.Fatalf("an hour idle allowed %d messages at once, want at most the 200 burst", got)
+	}
+}
+
+func TestMeasureHandsNamedHumansOfBothFactionsToTheHallOfFame(t *testing.T) {
+	var recorded []Leader
+	a := New(Config{BotsPerSide: 2, MaxPlayers: 10, MaxPerAddress: 5, Record: func(l Leader) { recorded = append(recorded, l) }})
+	t.Cleanup(a.Close)
+	ada, err := a.Join("Ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Join(""); err != nil {
+		t.Fatal(err)
+	}
+	a.Step()
+	a.mu.Lock()
+	ada.score = 31
+	a.peer.scores = []LinkScore{
+		{ID: CrustaceanBit | 1, Name: "Ferris", Score: 12},
+		{ID: CrustaceanBit | 2, Name: "Nameless crab", Score: 40},
+		{ID: CrustaceanBit | 3, Name: "Ferris #3", Score: 50, Bot: true},
+	}
+	a.mu.Unlock()
+
+	if err := a.Measure(); err != nil {
+		t.Fatal(err)
+	}
+
+	slices.SortFunc(recorded, func(x, y Leader) int { return cmp.Compare(x.Name, y.Name) })
+	want := []Leader{
+		{Name: "Ada", Faction: FactionGopherz, Score: 31},
+		{Name: "Ferris", Faction: FactionCrustaceanz, Score: 12},
+	}
+	if !slices.Equal(recorded, want) {
+		t.Fatalf("recorded %+v, want %+v", recorded, want)
 	}
 }

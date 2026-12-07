@@ -10,6 +10,9 @@ import (
 // anonymousName is shown for players who pick no name.
 const anonymousName = "Nameless gopher"
 
+// peerAnonymousName is what the Crustaceanz server shows for crabs that pick no name.
+const peerAnonymousName = "Nameless crab"
+
 // Fighter is one Gopher in the arena. Its goroutine sets its input and the arena's step moves it,
 // so its state is guarded by the arena's lock while input is a lock-free atomic.
 type Fighter struct {

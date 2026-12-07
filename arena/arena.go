@@ -58,6 +58,9 @@ type Config struct {
 	MaxPlayers int
 	// MaxPerAddress caps the sockets one IP address may hold at once.
 	MaxPerAddress int
+	// Record, when set, gets every named human's session score on both factions once a second,
+	// for the hall of fame.
+	Record func(Leader)
 }
 
 // Arena is the Gopherz world. Step moves it forward; player and bot goroutines read it between steps.

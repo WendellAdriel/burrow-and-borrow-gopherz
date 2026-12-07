@@ -67,7 +67,7 @@ func (a *Arena) Measure() error {
 	}
 
 	a.mu.Lock()
-	scores, stats := a.tally(&m)
+	scores, stats, named := a.tally(&m)
 	var toPeer [][]byte
 	if a.linked() {
 		toPeer = [][]byte{
@@ -79,6 +79,11 @@ func (a *Arena) Measure() error {
 		}
 	}
 	a.mu.Unlock()
+	if a.config.Record != nil {
+		for _, leader := range named {
+			a.config.Record(leader)
+		}
+	}
 
 	meterMessage, err := json.Marshal(MeterMessage{Type: "meter", Gopherz: stats.Meters[FactionGopherz].ref(), Crustaceanz: stats.Meters[FactionCrustaceanz].ref(), LinkRTTMillis: stats.LinkRTTMillis})
 	if err != nil {
@@ -115,8 +120,8 @@ func (a *Arena) meterMessages() [][]byte {
 }
 
 // tally counts both factions and ranks the top scorers across the arena, filling in m's
-// headcount. The caller holds the write lock.
-func (a *Arena) tally(m *Meter) (Scores, Stats) {
+// headcount. It also returns every human who picked a name. The caller holds the write lock.
+func (a *Arena) tally(m *Meter) (Scores, Stats, []Leader) {
 	ours := FactionScore{Players: len(a.players)}
 	top := make([]Leader, 0, len(a.players)+len(a.peer.scores))
 	for _, p := range a.players {
@@ -138,6 +143,9 @@ func (a *Arena) tally(m *Meter) (Scores, Stats) {
 		top = append(top, Leader{Name: p.Name, Faction: FactionCrustaceanz, Score: p.Score, Bot: p.Bot})
 	}
 
+	named := slices.DeleteFunc(slices.Clone(top), func(l Leader) bool {
+		return l.Bot || l.Name == anonymousName || l.Name == peerAnonymousName
+	})
 	slices.SortFunc(top, func(x, y Leader) int {
 		return cmp.Or(cmp.Compare(y.Score, x.Score), cmp.Compare(x.Faction, y.Faction), cmp.Compare(x.Name, y.Name))
 	})
@@ -151,7 +159,7 @@ func (a *Arena) tally(m *Meter) (Scores, Stats) {
 		stats.LinkRTTMillis = &rtt
 	}
 
-	return Scores{Type: "scores", Factions: factions, Top: top[:min(len(top), topScores)]}, stats
+	return Scores{Type: "scores", Factions: factions, Top: top[:min(len(top), topScores)]}, stats, named
 }
 
 // linkScores lists every Gopher's score for the peer. The caller holds a lock.
