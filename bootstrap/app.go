@@ -5,9 +5,12 @@ import (
 	"time"
 
 	laravel "go.laravel.com"
+	"go.laravel.com/db"
+	"go.laravel.com/db/postgres"
 
 	"app/arena"
 	"app/commands"
+	"app/database/migrations"
 	"app/routes"
 	"app/services"
 )
@@ -18,6 +21,9 @@ func Options() laravel.Options {
 			Bare:   routes.Game,
 			Health: "/up",
 		},
+		// Without DATABASE_URL, as in a local run, the hall of fame lives in memory only.
+		Drivers:    []db.Driver{postgres.Driver},
+		Migrations: migrations.All,
 
 		Ticks: []laravel.Tick{
 			{
@@ -48,6 +54,14 @@ func Options() laravel.Options {
 					app.Arena.Redial(ctx, app.PeerURL, app.LinkSecret)
 
 					return nil
+				},
+			},
+			{
+				Name:  "leaderboard-save",
+				Every: 10 * time.Second,
+				When:  onServer,
+				Run: func(ctx context.Context) error {
+					return services.From(ctx).Leaderboard.Save(ctx)
 				},
 			},
 		},
