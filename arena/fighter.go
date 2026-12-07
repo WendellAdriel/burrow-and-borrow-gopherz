@@ -28,6 +28,10 @@ type Fighter struct {
 	protectedUntil float64
 	speedUntil     float64
 	rapidUntil     float64
+	damageUntil    float64
+	ricochetUntil  float64
+	// overshield is the damage the troop's overshield still absorbs.
+	overshield     uint8
 	specialReadyAt float64
 	// healCarry is healing short of a whole HP, kept for the next step.
 	healCarry  float64
@@ -93,6 +97,15 @@ func (p *Fighter) flags(now float64) uint8 {
 	}
 	if active(now, p.rapidUntil) {
 		flags |= FlagRapid
+	}
+	if active(now, p.damageUntil) {
+		flags |= FlagDamage
+	}
+	if active(now, p.ricochetUntil) {
+		flags |= FlagRicochet
+	}
+	if p.overshield > 0 {
+		flags |= FlagOvershield
 	}
 
 	return flags

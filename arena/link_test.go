@@ -177,7 +177,8 @@ func TestOpeningTheLinkAnnouncesWaitingPowerUps(t *testing.T) {
 	link(t, a)
 
 	spawns := sent(a, EventSpawn)
-	if len(spawns) != len(a.powerUps)-1 {
+	// No crate lands before the first step, so only the 11 spots still waiting are announced.
+	if len(spawns) != len(a.powerUps)-2 {
 		t.Fatalf("%d spawns, want one per waiting Gopher power-up", len(spawns))
 	}
 	for _, e := range spawns {

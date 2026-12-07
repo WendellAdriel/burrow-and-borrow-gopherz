@@ -270,13 +270,13 @@ func TestPowerUpsLastEightSecondsAndComeBackAfterTwenty(t *testing.T) {
 func TestOnlyEvenPowerUpsOnTheGopherHalfBelongToGopherz(t *testing.T) {
 	a := newArena(t, 0)
 
-	for _, spot := range a.powerUps {
+	for _, spot := range a.powerUps[:len(a.powerUps)-1] {
 		if spot.id%2 != 0 || spot.x >= a.world.Width/2 {
 			t.Fatalf("Gopherz owns power-up %d at x %v", spot.id, spot.x)
 		}
 	}
-	if len(a.powerUps) != 12 {
-		t.Fatalf("%d power-ups, want 12", len(a.powerUps))
+	if len(a.powerUps) != 13 || a.powerUps[12].id != airdropGopherz {
+		t.Fatalf("%d power-ups, want 12 spots and the Gopherz airdrop crate", len(a.powerUps))
 	}
 }
 

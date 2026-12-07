@@ -12,11 +12,23 @@ const (
 	powerUpRally      uint8 = 7
 )
 
-// powerUpKinds numbers the kinds in protocol/maps the way the wire does.
-var powerUpKinds = map[string]uint8{
-	"speed": powerUpSpeed, "rapid": powerUpRapid, "medkit": powerUpMedkit, "damage": powerUpDamage,
-	"ricochet": powerUpRicochet, "overshield": powerUpOvershield, "rally": powerUpRally,
+// powerUpNames are the kinds' names in protocol/maps and JSON, by their wire number.
+var powerUpNames = [...]string{
+	powerUpSpeed: "speed", powerUpRapid: "rapid", powerUpMedkit: "medkit", powerUpDamage: "damage",
+	powerUpRicochet: "ricochet", powerUpOvershield: "overshield", powerUpRally: "rally",
 }
+
+// powerUpKinds numbers the kinds in protocol/maps the way the wire does.
+var powerUpKinds = func() map[string]uint8 {
+	kinds := make(map[string]uint8, len(powerUpNames))
+	for kind, name := range powerUpNames {
+		if name != "" {
+			kinds[name] = uint8(kind)
+		}
+	}
+
+	return kinds
+}()
 
 // gridCell is the side of the squares that index obstacles, so a troop or a bullet only checks the
 // obstacles around it.
@@ -102,21 +114,28 @@ func (m *Map) push(x, y, radius float64) (float64, float64) {
 }
 
 // trace returns the fraction of the segment from (x, y) along (dx, dy) where it first meets an
-// obstacle or the arena's edge, or +Inf when the whole segment is clear.
-func (m *Map) trace(x, y, dx, dy float64) float64 {
-	stop := math.Inf(1)
+// obstacle or the arena's edge, or +Inf when the whole segment is clear, with the unit normal of
+// the surface it meets there.
+func (m *Map) trace(x, y, dx, dy float64) (stop, nx, ny float64) {
+	stop = math.Inf(1)
+	meet := func(t, normalX, normalY float64) {
+		if t < stop {
+			stop, nx, ny = t, normalX, normalY
+		}
+	}
 	m.near(min(x, x+dx), min(y, y+dy), max(x, x+dx), max(y, y+dy), func(o *Obstacle) {
 		if o.Kind == "circle" {
-			stop = min(stop, segmentCircle(x, y, dx, dy, o.X, o.Y, o.R))
+			t := segmentCircle(x, y, dx, dy, o.X, o.Y, o.R)
+			meet(t, (x+dx*t-o.X)/o.R, (y+dy*t-o.Y)/o.R)
 		} else {
-			stop = min(stop, segmentRect(x, y, dx, dy, o.X, o.Y, o.X+o.W, o.Y+o.H))
+			meet(segmentRect(x, y, dx, dy, o.X, o.Y, o.X+o.W, o.Y+o.H))
 		}
 	})
-	if edge := segmentLeaves(x, y, dx, dy, m.Width, m.Height); edge <= 1 {
-		stop = min(stop, edge)
+	if edge, normalX, normalY := segmentLeaves(x, y, dx, dy, m.Width, m.Height); edge <= 1 {
+		meet(edge, normalX, normalY)
 	}
 
-	return stop
+	return stop, nx, ny
 }
 
 // blocked reports whether a circle at (x, y) overlaps an obstacle or the arena's edge.
@@ -150,40 +169,59 @@ func segmentCircle(x, y, dx, dy, cx, cy, r float64) float64 {
 	return t
 }
 
-// segmentRect returns the fraction t in [0, 1] where the segment first enters the rectangle, or +Inf.
-func segmentRect(x, y, dx, dy, minX, minY, maxX, maxY float64) float64 {
+// segmentRect returns the fraction t in [0, 1] where the segment first enters the rectangle, or
+// +Inf, with the normal of the side it enters by.
+func segmentRect(x, y, dx, dy, minX, minY, maxX, maxY float64) (t, nx, ny float64) {
 	enter, exit := 0.0, 1.0
-	for _, axis := range [2][4]float64{{x, dx, minX, maxX}, {y, dy, minY, maxY}} {
+	for i, axis := range [2][4]float64{{x, dx, minX, maxX}, {y, dy, minY, maxY}} {
 		from, delta, low, high := axis[0], axis[1], axis[2], axis[3]
 		if delta == 0 {
 			if from < low || from > high {
-				return math.Inf(1)
+				return math.Inf(1), 0, 0
 			}
 
 			continue
 		}
 		t1, t2 := (low-from)/delta, (high-from)/delta
-		enter, exit = max(enter, min(t1, t2)), min(exit, max(t1, t2))
+		if near := min(t1, t2); near > enter {
+			enter, nx, ny = near, 0, 0
+			if i == 0 {
+				nx = -math.Copysign(1, delta)
+			} else {
+				ny = -math.Copysign(1, delta)
+			}
+		}
+		exit = min(exit, max(t1, t2))
 		if enter > exit {
-			return math.Inf(1)
+			return math.Inf(1), 0, 0
 		}
 	}
 
-	return enter
+	return enter, nx, ny
 }
 
-// segmentLeaves returns the fraction t where the segment leaves the arena, or +Inf if it stays in.
-func segmentLeaves(x, y, dx, dy, width, height float64) float64 {
-	t := math.Inf(1)
-	for _, axis := range [2][3]float64{{x, dx, width}, {y, dy, height}} {
+// segmentLeaves returns the fraction t where the segment leaves the arena, or +Inf if it stays in,
+// with the inward normal of the edge it crosses.
+func segmentLeaves(x, y, dx, dy, width, height float64) (t, nx, ny float64) {
+	t = math.Inf(1)
+	for i, axis := range [2][3]float64{{x, dx, width}, {y, dy, height}} {
 		from, delta, size := axis[0], axis[1], axis[2]
+		at := math.Inf(1)
 		switch {
 		case delta < 0:
-			t = min(t, -from/delta)
+			at = -from / delta
 		case delta > 0:
-			t = min(t, (size-from)/delta)
+			at = (size - from) / delta
+		}
+		if at < t {
+			t, nx, ny = at, 0, 0
+			if i == 0 {
+				nx = -math.Copysign(1, delta)
+			} else {
+				ny = -math.Copysign(1, delta)
+			}
 		}
 	}
 
-	return t
+	return t, nx, ny
 }

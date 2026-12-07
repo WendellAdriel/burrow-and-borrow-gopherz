@@ -16,6 +16,9 @@ const (
 	FlagProtected     = 1 << 2
 	FlagSpeed         = 1 << 3
 	FlagRapid         = 1 << 4
+	FlagDamage        = 1 << 5
+	FlagRicochet      = 1 << 6
+	FlagOvershield    = 1 << 7
 
 	FrameLinkUp = 1 << 0
 

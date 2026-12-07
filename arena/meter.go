@@ -159,6 +159,11 @@ func (a *Arena) ours() Battle {
 		Runtime: map[Faction]Runtime{FactionGopherz: a.battle.runtime},
 		Meters:  map[Faction]Meter{FactionGopherz: a.Meter()},
 	}
+	for _, crate := range []*powerUp{a.crate(airdropGopherz), a.crate(airdropCrustaceanz)} {
+		if crate.waiting {
+			b.Airdrop = &Airdrop{X: crate.x, Y: crate.y, Kind: powerUpNames[crate.kind]}
+		}
+	}
 	if a.battle.rttSamples > 0 {
 		b.AverageLinkRTTMillis = a.battle.rttSum / float64(a.battle.rttSamples)
 	}

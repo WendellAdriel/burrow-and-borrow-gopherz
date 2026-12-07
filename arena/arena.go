@@ -32,6 +32,14 @@ const (
 	powerUpRespawn = 20.0
 	speedBoost     = 1.4
 
+	medkitHeal       = 50
+	overshieldPoints = 40
+	rallyRange       = 400.0
+	rallyEffect      = 4.0
+	// bounceGap is how far off a surface a ricochet bullet starts again, so it doesn't meet the same
+	// surface at once.
+	bounceGap = 0.5
+
 	// timeSlack absorbs float drift when comparing the world clock with a deadline.
 	timeSlack = 1e-6
 	// maxStep caps one step after a stall at one tick's worth, so nobody moves farther than the
@@ -116,12 +124,16 @@ type bullet struct {
 	id, shooter uint32
 	faction     uint8
 	// class is the shooter's, which sets the bullet's range and damage.
-	class       uint8
+	class uint8
+	// flags are the shooter's when it fired, for Damage and Ricochet.
+	flags       uint8
 	x, y, angle float64
 	traveled    float64
+	bounced     bool
 }
 
-// powerUp is a power-up spot on the map. Gopherz owns the even IDs and Crustaceanz the odd ones.
+// powerUp is a power-up spot on the map, or an airdrop crate. Gopherz owns the even IDs and
+// Crustaceanz the odd ones.
 type powerUp struct {
 	id        uint8
 	kind      uint8
@@ -160,6 +172,8 @@ func New(config Config) *Arena {
 			a.peer.powerUps = append(a.peer.powerUps, p)
 		}
 	}
+	a.powerUps = append(a.powerUps, powerUp{id: airdropGopherz, respawnAt: math.Inf(1)})
+	a.peer.powerUps = append(a.peer.powerUps, powerUp{id: airdropCrustaceanz, respawnAt: math.Inf(1)})
 	a.forget()
 
 	return a
@@ -266,6 +280,7 @@ func (a *Arena) advance(dt float64) {
 	a.now += dt
 	a.bury()
 	a.populate()
+	a.airdrop()
 	a.expireClaims()
 	for id, until := range a.battle.bursts {
 		if a.reached(until) {
@@ -273,8 +288,15 @@ func (a *Arena) advance(dt float64) {
 		}
 	}
 
+	// Rally banners speed allies once every troop has moved, the same as Crustaceanz.
+	var rallies []*Fighter
 	for _, p := range a.troops {
-		a.update(p, dt)
+		if a.update(p, dt) {
+			rallies = append(rallies, p)
+		}
+	}
+	for _, p := range rallies {
+		a.rally(p)
 	}
 	a.heal(dt)
 	a.moveBullets(dt)
@@ -288,10 +310,10 @@ func (a *Arena) advance(dt float64) {
 	}
 }
 
-// update moves and arms one living troop.
-func (a *Arena) update(p *Fighter, dt float64) {
+// update moves and arms one living troop, and reports whether it picked up a rally banner.
+func (a *Arena) update(p *Fighter, dt float64) bool {
 	if !p.alive {
-		return
+		return false
 	}
 
 	class := classOf(p.Class)
@@ -305,7 +327,7 @@ func (a *Arena) update(p *Fighter, dt float64) {
 	}
 	p.angle = input.AimAngle
 
-	a.pickUp(p)
+	rallied := a.pickUp(p)
 	a.claim(p)
 	a.fire(p, input.Fire)
 	if input.Special && a.reached(p.specialReadyAt) {
@@ -317,6 +339,8 @@ func (a *Arena) update(p *Fighter, dt float64) {
 			a.spawnBullet(p, p.x+math.Cos(angle)*class.Radius, p.y+math.Sin(angle)*class.Radius, angle, true)
 		}
 	}
+
+	return rallied
 }
 
 // fire shoots while the trigger is held. Holding it keeps the schedule, so Rapid Fire averages
@@ -340,17 +364,21 @@ func (a *Arena) fire(p *Fighter, held bool) {
 	a.spawnBullet(p, p.x+math.Cos(p.angle)*class.Radius, p.y+math.Sin(p.angle)*class.Radius, p.angle, false)
 }
 
-func (a *Arena) pickUp(p *Fighter) {
+// pickUp takes our power-ups the troop touches, and reports whether one was a rally banner.
+func (a *Arena) pickUp(p *Fighter) bool {
+	rallied := false
 	for i := range a.powerUps {
 		spot := &a.powerUps[i]
 		if !spot.waiting || math.Hypot(p.x-spot.x, p.y-spot.y) > classOf(p.Class).Radius+powerUpRadius {
 			continue
 		}
-		spot.waiting = false
-		spot.respawnAt = a.now + powerUpRespawn
+		spot.take(a.now)
 		a.apply(p, spot.kind)
+		rallied = rallied || spot.kind == powerUpRally
 		a.emit(Event{Type: EventPickup, PowerUpID: spot.id, TroopID: p.ID})
 	}
+
+	return rallied
 }
 
 func (a *Arena) apply(p *Fighter, kind uint8) {
@@ -360,6 +388,32 @@ func (a *Arena) apply(p *Fighter, kind uint8) {
 		p.speedUntil = a.now + powerUpEffect
 	case powerUpRapid:
 		p.rapidUntil = a.now + powerUpEffect
+	case powerUpMedkit:
+		p.hp = min(p.hp+min(medkitHeal, math.MaxUint8-p.hp), classOf(p.Class).HP)
+	case powerUpDamage:
+		p.damageUntil = a.now + powerUpEffect
+	case powerUpRicochet:
+		p.ricochetUntil = a.now + powerUpEffect
+	case powerUpOvershield:
+		p.overshield = overshieldPoints
+	}
+}
+
+// rally gives Speed for rallyEffect to the rally banner's bearer and every living ally within
+// rallyRange of it, keeping a longer Speed already running.
+func (a *Arena) rally(p *Fighter) {
+	for _, ally := range a.troops {
+		if ally.alive && math.Hypot(ally.x-p.x, ally.y-p.y) <= rallyRange {
+			ally.speedUntil = max(ally.speedUntil, a.now+rallyEffect)
+		}
+	}
+}
+
+// take marks a power-up picked up. A spot comes back after powerUpRespawn and a crate never does.
+func (s *powerUp) take(now float64) {
+	s.waiting = false
+	if s.id < airdropGopherz {
+		s.respawnAt = now + powerUpRespawn
 	}
 }
 
@@ -368,7 +422,7 @@ func (a *Arena) apply(p *Fighter, kind uint8) {
 func (a *Arena) spawnBullet(p *Fighter, x, y, angle float64, burst bool) {
 	a.nextBullet++
 	flags := p.flags(a.now)
-	a.bullets = append(a.bullets, bullet{id: a.nextBullet, shooter: p.ID, class: p.Class, x: x, y: y, angle: angle})
+	a.bullets = append(a.bullets, bullet{id: a.nextBullet, shooter: p.ID, class: p.Class, flags: flags, x: x, y: y, angle: angle})
 	a.battle.totals.Shots++
 	if burst {
 		a.battle.bursts[a.nextBullet] = a.now + burstMemory
@@ -376,8 +430,9 @@ func (a *Arena) spawnBullet(p *Fighter, x, y, angle float64, burst bool) {
 	a.emit(Event{Type: EventBullet, BulletID: a.nextBullet, ShooterID: p.ID, X: x, Y: y, Angle: angle, Class: p.Class, Flags: flags})
 }
 
-// moveBullets flies every bullet one step. A bullet stops at the first obstacle, at the arena's
-// edge, or at its range, and this server decides hits on its own Gophers only.
+// moveBullets flies every bullet one step. A bullet stops at the first obstacle or the arena's
+// edge, a Ricochet bullet at the second, or at its range. This server decides hits on its own
+// Gophers only.
 func (a *Arena) moveBullets(dt float64) {
 	targets := a.grid()
 	kept := a.bullets[:0]
@@ -385,13 +440,16 @@ func (a *Arena) moveBullets(dt float64) {
 		reach := classOf(b.class).Range
 		step := min(bulletSpeed*dt, reach-b.traveled)
 		dx, dy := math.Cos(b.angle)*step, math.Sin(b.angle)*step
-		stop := a.world.trace(b.x, b.y, dx, dy)
+		stop, nx, ny := a.world.trace(b.x, b.y, dx, dy)
 
 		if victim := a.target(targets, b, dx, dy, stop); victim != nil {
 			a.hit(b, victim)
 			continue
 		}
 		if stop <= 1 {
+			if b.flags&FlagRicochet != 0 && !b.bounced && stop > 0 {
+				kept = append(kept, b.bounce(step, stop, nx, ny))
+			}
 			continue
 		}
 
@@ -404,9 +462,30 @@ func (a *Arena) moveBullets(dt float64) {
 	a.bullets = kept
 }
 
+// bounce moves a Ricochet bullet to where it met a surface with normal (nx, ny), a fraction stop of
+// this step's length step, and turns it to the mirrored angle.
+func (b bullet) bounce(step, stop, nx, ny float64) bullet {
+	cos, sin := math.Cos(b.angle), math.Sin(b.angle)
+	b.x += cos*step*stop + nx*bounceGap
+	b.y += sin*step*stop + ny*bounceGap
+	b.traveled += step * stop
+	dot := cos*nx + sin*ny
+	b.angle = math.Atan2(sin-2*dot*ny, cos-2*dot*nx)
+	b.bounced = true
+
+	return b
+}
+
 // hit damages one of our Gophers and tells the shooter's server, which counts the hit and the kill.
+// An overshield takes the damage first.
 func (a *Arena) hit(b bullet, victim *Fighter) {
-	victim.hp -= min(victim.hp, classOf(b.class).Damage)
+	damage := classOf(b.class).Damage
+	if b.flags&FlagDamage != 0 {
+		damage *= 2
+	}
+	absorbed := min(victim.overshield, damage)
+	victim.overshield -= absorbed
+	victim.hp -= min(victim.hp, damage-absorbed)
 	a.emit(Event{Type: EventHit, BulletID: b.id, ShooterID: b.shooter, VictimID: victim.ID})
 	if victim.hp > 0 {
 		return

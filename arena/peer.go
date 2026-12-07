@@ -16,6 +16,8 @@ type peer struct {
 	powerUps []powerUp
 	claims   map[uint8]float64
 	outbox   []Event
+	// pendingCrate is a spawn for Crustaceanz's crate that came before its drop landed here.
+	pendingCrate bool
 	// reports are Crustaceanz's stats on the running battle. They outlive a dropped link, so the
 	// battle keeps the totals last heard.
 	reports   reports
@@ -64,6 +66,7 @@ func (a *Arena) drop(s *session) {
 func (a *Arena) forget() {
 	a.peer.troops = map[uint32]Troop{}
 	a.peer.claims = map[uint8]float64{}
+	a.peer.pendingCrate = false
 	a.peer.outbox, a.peer.rttMillis = nil, 0
 	for i := range a.peer.powerUps {
 		a.peer.powerUps[i].waiting = false
@@ -106,14 +109,16 @@ func (a *Arena) receive(t LinkTick) {
 		switch e.Type {
 		case EventBullet:
 			if factionOf(e.ShooterID) == 1 {
-				a.bullets = append(a.bullets, bullet{id: e.BulletID, shooter: e.ShooterID, faction: 1, class: e.Class, x: e.X, y: e.Y, angle: e.Angle})
+				a.bullets = append(a.bullets, bullet{id: e.BulletID, shooter: e.ShooterID, faction: 1, class: e.Class, flags: e.Flags, x: e.X, y: e.Y, angle: e.Angle})
 			}
 		case EventClaim:
 			a.grant(e.PowerUpID, e.TroopID)
 		case EventPickup:
 			a.pickedUp(e.PowerUpID, e.TroopID)
 		case EventSpawn:
-			if spot := a.remoteSpot(e.PowerUpID); spot != nil {
+			if e.PowerUpID == airdropCrustaceanz {
+				a.crateSpawned()
+			} else if spot := a.remoteSpot(e.PowerUpID); spot != nil {
 				spot.waiting = true
 			}
 		case EventHit:
@@ -135,8 +140,7 @@ func (a *Arena) grant(id uint8, troop uint32) {
 		if spot.id != id || !spot.waiting {
 			continue
 		}
-		spot.waiting = false
-		spot.respawnAt = a.now + powerUpRespawn
+		spot.take(a.now)
 		a.emit(Event{Type: EventPickup, PowerUpID: id, TroopID: troop})
 	}
 }
@@ -149,8 +153,14 @@ func (a *Arena) pickedUp(id uint8, troop uint32) {
 	}
 	spot.waiting = false
 	delete(a.peer.claims, id)
+	if id == airdropCrustaceanz {
+		a.peer.pendingCrate = false
+	}
 	if p, ok := a.troops[troop]; ok && p.alive {
 		a.apply(p, spot.kind)
+		if spot.kind == powerUpRally {
+			a.rally(p)
+		}
 	}
 }
 

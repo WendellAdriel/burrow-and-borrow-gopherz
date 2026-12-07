@@ -17,6 +17,8 @@ type battle struct {
 	veteran     *Veteran
 	// based counts the base troops fielded, which picks each one's class from baseRotation.
 	based int
+	// dropped is the latest airdrop landed, -1 before the first.
+	dropped int
 	// tallies are the kills of every troop fielded in this battle, kept after it dies, since its
 	// last bullets can still kill. A shooter missing here fought in an earlier battle.
 	tallies map[uint32]*tally
@@ -48,7 +50,7 @@ type tally struct {
 }
 
 func newBattle(id int64) battle {
-	return battle{id: id, tallies: map[uint32]*tally{}, bursts: map[uint32]float64{}}
+	return battle{id: id, dropped: -1, tallies: map[uint32]*tally{}, bursts: map[uint32]float64{}}
 }
 
 func (b *battle) fielded(p *Fighter) {
