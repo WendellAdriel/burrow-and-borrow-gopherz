@@ -136,6 +136,11 @@ func (a *Arena) listen(conn *websocket.Conn, p *Fighter) error {
 			return errors.Join(errBadMessage, conn.Close(websocket.StatusPolicyViolation, "slow down"))
 		}
 		if kind != websocket.MessageBinary {
+			var ping Ping
+			if json.Unmarshal(data, &ping) == nil && ping.Type == "ping" {
+				p.pongDue.Store(true)
+			}
+
 			continue
 		}
 		input, err := DecodeInput(data)
@@ -187,6 +192,9 @@ func (a *Arena) stream(ctx context.Context, conn *websocket.Conn, p *Fighter) {
 
 			frame = AppendFrame(frame[:0], &view)
 			if a.write(s, websocket.MessageBinary, frame) != nil {
+				return
+			}
+			if p.pongDue.Swap(false) && a.write(s, websocket.MessageText, pongMessage) != nil {
 				return
 			}
 			if wasAlive && !alive && a.writeJSON(s, death) != nil {

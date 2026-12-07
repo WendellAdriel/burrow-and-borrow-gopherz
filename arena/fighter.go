@@ -29,8 +29,10 @@ type Fighter struct {
 	killerFaction  Faction
 
 	input atomic.Pointer[Input]
-	wake  chan struct{}
-	done  chan struct{}
+	// pongDue is set by a ping and cleared when the stream answers it after the next frame.
+	pongDue atomic.Bool
+	wake    chan struct{}
+	done    chan struct{}
 }
 
 func newFighter(id uint32, name string, bot bool) *Fighter {

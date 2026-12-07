@@ -16,6 +16,14 @@ type Join struct {
 	Name string `json:"name"`
 }
 
+// Ping and Pong time the client's round trip. Ping is sent by the client, and Pong answers it right
+// after the next frame, so the round trip includes the wait for the step.
+type Ping struct {
+	Type string `json:"type"`
+}
+
+var pongMessage = []byte(`{"type":"pong"}`)
+
 type Welcome struct {
 	Type     string  `json:"type"`
 	Protocol int     `json:"protocol"`

@@ -92,6 +92,43 @@ func TestAJoinWithNoNameIsClosedWithAReason(t *testing.T) {
 	}
 }
 
+func TestAPingIsAnsweredWithAPongRightAfterTheNextFrame(t *testing.T) {
+	server, app := tests.Server(t, nil)
+	world := services.From(app.Context(t.Context())).Arena
+	conn := open(t, server.URL)
+	write(t, conn, websocket.MessageText, []byte(`{"type":"join","name":"Ada"}`))
+	if _, _, err := conn.Read(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	write(t, conn, websocket.MessageText, []byte(`{"type":"ping"}`))
+	// The ping and the step race, so the world steps until the pong comes.
+	stepping := time.NewTicker(50 * time.Millisecond)
+	defer stepping.Stop()
+	go func() {
+		for range stepping.C {
+			world.Step()
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var before websocket.MessageType
+	for {
+		kind, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("no pong: %v", err)
+		}
+		if kind == websocket.MessageText && string(data) == `{"type":"pong"}` {
+			break
+		}
+		before = kind
+	}
+
+	if before != websocket.MessageBinary {
+		t.Fatalf("the pong followed a %v message, want a frame", before)
+	}
+}
+
 func TestOneAddressMayHoldTwentyGames(t *testing.T) {
 	server, _ := tests.Server(t, nil)
 	for range 20 {
