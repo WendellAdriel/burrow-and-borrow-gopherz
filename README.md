@@ -14,6 +14,7 @@ Play it at **https://burrow-and-borrow.laravel.cloud**. Opening this server's ow
 - **The link.** This server dials `PEER_URL` (the Crustaceanz `/link` socket) with `ARENA_LINK_SECRET` as a bearer token. Each side sends a binary `tick` 20 times a second with its own faction's players and events. Gopherz decides hits on gophers and scores hits by gophers, and owns the even power-up IDs. When the link drops, gophers keep playing against their bots.
 - **The protocol.** [`protocol/`](protocol) is a copy of the client repo's protocol folder: the spec, the shared map, and golden vectors that the codecs and the name filter are tested against. Update it with `make protocol-sync` from a sibling checkout of the client repo. Never edit it by hand.
 - **Stats.** `/stats` returns both factions' scores and headcounts, both servers' meters, and the link's round trip. `./app link:probe --pings 50` measures the link from a deployed instance.
+- **Hall of fame.** This server sees both factions, so it keeps the hall of fame: the 10 best session scores of named players, gophers and crabs alike. `arena-meter` records every named human once a second, `/leaderboard` serves the board to the lobby, and `leaderboard-save` writes changed scores to Postgres every 10 s. Without `DATABASE_URL` the board lives in memory and resets on every deploy.
 
 ## Benchmarks
 
@@ -49,6 +50,7 @@ Start the Crustaceanz server on port 8102 with the same secret, then run the cli
 | `ARENA_BOTS_PER_SIDE` | `20` | The fewest gophers kept in the arena. Each human replaces one bot, and humans on either side can raise it |
 | `ARENA_MAX_PLAYERS` | `40` | Most human players connected at once |
 | `ARENA_MAX_PER_IP` | `20` | Most games one IP address may have open at once |
+| `DATABASE_URL` | none | Postgres for the hall of fame. Without it, the board resets on every deploy. Add `./app migrate --force` to the deploy commands when you attach one |
 
 ## Checks
 
