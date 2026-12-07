@@ -1,11 +1,11 @@
 # Laravel for Go Application
 
-This is the Gopherz game server for Burrow & Borrow, a Laravel for Go application with no frontend. The Burrow & Borrow client (`WendellAdriel/burrow-and-borrow`) hosts the landing page and the game, and connects here over WebSockets. This server links to the Crustaceanz server (`WendellAdriel/burrow-and-borrow-crustaceanz`) so both factions share one arena.
+This is the Gopherz game server for Burrow & Borrow, a Laravel for Go application with no frontend. The Burrow & Borrow client (`WendellAdriel/burrow-and-borrow`) hosts the watch page and the history, and connects here over WebSockets. This server links to the Crustaceanz server (`WendellAdriel/burrow-and-borrow-crustaceanz`) so both factions fight on one battlefield.
 
 ## Project Layout
 
 - `bootstrap/app.go` — Application options (`bootstrap.Options()`): routes and services.
-- `routes/web.go` — The bare routes: `/` redirects to the client, `/ws` serves players, `/link` serves the Crustaceanz server.
+- `routes/web.go` — The bare routes: `/` redirects to the client, `/ws` serves viewers, `/link` serves the Crustaceanz server, `/troops` adds gophers, `/stats` and `/battles` serve the battle and its history.
 - `handlers/` — Request handler packages organized by resource.
 - `services/` — Application services built in `services.New` and accessed via `services.From(ctx)`.
 - `tests/feature/` — Feature tests using `tests.New(t)`, and WebSocket tests against `tests.Server(t, overrides)`.
