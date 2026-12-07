@@ -82,6 +82,7 @@ func (a *Arena) Measure() error {
 	}
 	b := a.merged()
 	a.battle.aceID, a.battle.veteranID = heroIDs(b)
+	a.checkpoint(b)
 	minimap := AppendMinimap(nil, a.dots())
 	a.mu.Unlock()
 
@@ -142,6 +143,11 @@ func (a *Arena) linkStats(final bool) LinkStats {
 
 // merged is the battle so far on both sides. The caller holds a lock.
 func (a *Arena) merged() Battle {
+	return withPeer(a.ours(), a.theirs(), a.linked())
+}
+
+// ours is the battle so far as Gopherz counts it, with no Crustaceanz totals. The caller holds a lock.
+func (a *Arena) ours() Battle {
 	ours := a.battle.totals
 	ours.Alive = a.alive()
 	b := Battle{
@@ -161,17 +167,21 @@ func (a *Arena) merged() Battle {
 		b.LinkRTTMillis = &rtt
 	}
 
-	theirs := a.peer.stats
+	return b
+}
+
+// withPeer adds Crustaceanz's stats to our side of a battle. Its meter is left out unless linked.
+func withPeer(b Battle, theirs *LinkStats, linked bool) Battle {
 	if theirs == nil {
 		return b
 	}
-	b.Factions[FactionCrustaceanz] = theirs.Totals
-	b.Runtime[FactionCrustaceanz] = theirs.Runtime
+	b.Factions = map[Faction]Totals{FactionGopherz: b.Factions[FactionGopherz], FactionCrustaceanz: theirs.Totals}
+	b.Runtime = map[Faction]Runtime{FactionGopherz: b.Runtime[FactionGopherz], FactionCrustaceanz: theirs.Runtime}
 	b.Viewers += theirs.Viewers
 	b.Ace = betterAce(b.Ace, theirs.Ace)
 	b.Veteran = betterVeteran(b.Veteran, theirs.Veteran)
-	if a.linked() {
-		b.Meters[FactionCrustaceanz] = theirs.Meter
+	if linked {
+		b.Meters = map[Faction]Meter{FactionGopherz: b.Meters[FactionGopherz], FactionCrustaceanz: theirs.Meter}
 	}
 
 	return b

@@ -16,9 +16,9 @@ type peer struct {
 	powerUps []powerUp
 	claims   map[uint8]float64
 	outbox   []Event
-	// stats is Crustaceanz's latest report on the running battle. It outlives a dropped link, so the
+	// reports are Crustaceanz's stats on the running battle. They outlive a dropped link, so the
 	// battle keeps the totals last heard.
-	stats     *LinkStats
+	reports   reports
 	rttMillis float64
 	// openedAt is when the latest session opened, so the dialer can tell a lasting one.
 	openedAt time.Time

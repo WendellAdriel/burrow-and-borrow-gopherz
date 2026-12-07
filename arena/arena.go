@@ -95,6 +95,11 @@ type Arena struct {
 	viewers    map[*viewer]struct{}
 	// added is when each address last added a troop, kept for addCooldown.
 	added map[string]time.Time
+	// saved is the running battle's latest checkpoint, until TakeRecords hands it out.
+	saved *Record
+	// endings are the battles that ended, each until Crustaceanz's final stats come or finalWait
+	// passes and TakeRecords hands it out.
+	endings []*ending
 
 	peer   peer
 	dialer dialer
@@ -454,13 +459,19 @@ func (a *Arena) endBattle(next int64) {
 		}
 		a.peer.session.send(websocket.MessageText, mustJSON(a.linkStats(true)))
 	}
+	e := &ending{
+		id: a.battle.id, ours: a.ours(), timeline: a.battle.timeline, reports: a.peer.reports,
+		linked: a.linked(), deadline: a.config.Now().Add(finalWait),
+	}
+	e.heard = e.reports.byProcess[e.reports.latest].Final
+	a.endings, a.saved = append(a.endings, e), nil
 	for _, p := range a.troops {
 		a.remove(p)
 	}
 	clear(a.bullets)
 	a.bullets = a.bullets[:0]
 	a.battle = newBattle(next)
-	a.peer.stats = nil
+	a.peer.reports = reports{}
 }
 
 func factionOf(id uint32) uint8 {

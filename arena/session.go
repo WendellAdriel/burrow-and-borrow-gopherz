@@ -186,7 +186,7 @@ func (a *Arena) read(ctx context.Context, conn *websocket.Conn, s *session) erro
 }
 
 // textMessage decodes the peer's stats into the change it makes, or nil for anything else. Stats for
-// another battle than ours are stale and ignored.
+// the battle that just ended settle its record; stats for any other battle are stale and ignored.
 func (a *Arena) textMessage(data []byte) func() {
 	var stats LinkStats
 	if json.Unmarshal(data, &stats) != nil || stats.Type != "stats" {
@@ -195,7 +195,13 @@ func (a *Arena) textMessage(data []byte) func() {
 
 	return func() {
 		if stats.Battle == a.battle.id {
-			a.peer.stats = &stats
+			a.heard(stats)
+
+			return
+		}
+		if e := a.endingFor(stats.Battle); e != nil {
+			e.reports.hear(stats)
+			e.heard = e.heard || stats.Final
 		}
 	}
 }

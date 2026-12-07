@@ -31,6 +31,9 @@ type battle struct {
 	leader Faction
 	lead   LeadCount
 
+	// timeline is one point a minute, the latest last.
+	timeline []Point
+
 	// aceID and veteranID mark the heroes in frames, from the latest measure of both sides.
 	aceID, veteranID uint32
 }
