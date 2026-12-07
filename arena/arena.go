@@ -30,6 +30,8 @@ const (
 
 	specialCooldown = 15.0
 	burstBullets    = 12
+	// burstSpread is the fan, in radians, Goroutine Burst fires around the aim.
+	burstSpread = math.Pi / 3
 
 	powerUpRadius  = 15.0
 	powerUpEffect  = 8.0
@@ -288,7 +290,7 @@ func (a *Arena) update(p *Fighter, dt float64) {
 		a.battle.totals.Specials++
 		a.emit(Event{Type: EventSpecial, TroopID: p.ID})
 		for i := range burstBullets {
-			angle := p.angle + float64(i)*2*math.Pi/burstBullets
+			angle := p.angle - burstSpread/2 + float64(i)*burstSpread/(burstBullets-1)
 			a.spawnBullet(p.ID, p.x+math.Cos(angle)*troopRadius, p.y+math.Sin(angle)*troopRadius, angle, true)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"testing"
 	"time"
 )
@@ -210,6 +211,28 @@ func TestGoroutineBurstFiresTwelveBulletsEveryFifteenSeconds(t *testing.T) {
 	run(a, 0.05)
 	if a.battle.totals.Shots != 2*burstBullets || a.battle.totals.Specials != 2 {
 		t.Fatalf("%d shots after the cooldown, want %d", a.battle.totals.Shots, 2*burstBullets)
+	}
+}
+
+func TestGoroutineBurstFansItsBulletsEvenlyAcrossSixtyDegreesOfTheAim(t *testing.T) {
+	a := newArena(t, 0)
+	p := place(t, a, open[0], open[1])
+	aim := 2.5
+	p.SetInput(Input{Special: true, AimAngle: aim})
+
+	run(a, 0.05)
+	offsets := make([]float64, 0, len(a.bullets))
+	for _, b := range a.bullets {
+		offsets = append(offsets, math.Remainder(b.angle-aim, 2*math.Pi))
+	}
+	slices.Sort(offsets)
+	if len(offsets) != 12 {
+		t.Fatalf("%d bullets, want 12", len(offsets))
+	}
+	for i, off := range offsets {
+		if want := -math.Pi/6 + float64(i)*math.Pi/33; math.Abs(off-want) > 1e-9 {
+			t.Fatalf("bullet %d is %.4f rad off the aim, want %.4f", i, off, want)
+		}
 	}
 }
 
