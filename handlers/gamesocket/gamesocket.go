@@ -1,6 +1,7 @@
 package gamesocket
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -8,11 +9,12 @@ import (
 	"github.com/coder/websocket"
 	"go.laravel.com/web"
 
+	"app/arena"
 	"app/services"
 )
 
-// Show upgrades the request to a WebSocket and plays the visitor's game on it. Each IP address may
-// hold only a few sockets at once.
+// Show upgrades the request to a WebSocket and streams the battle on it. Each IP address may hold
+// only a few sockets at once.
 func Show(r *web.Request) *web.Response {
 	app := services.From(r.Context())
 	clientURL, world := app.ClientURL, app.Arena
@@ -24,17 +26,22 @@ func Show(r *web.Request) *web.Response {
 		}
 		defer func() { _ = conn.CloseNow() }()
 
-		// Browsers hide a refused handshake's reason, so a refused visitor is accepted and then told why.
-		release, ok := world.Admit(r.IP())
-		if !ok {
-			slog.WarnContext(r, "Socket refused: the address holds too many games.", "ip", r.IP())
-			_ = conn.Close(websocket.StatusTryAgainLater, "Too many games are open from your network. Close one and try again.")
+		// Browsers hide a refused handshake's reason, so a refused viewer is accepted and then told why.
+		release, err := world.Admit(r.IP())
+		if errors.Is(err, arena.ErrTooManyViewers) {
+			_ = conn.Close(websocket.StatusTryAgainLater, "The battle has all the viewers it can take. Try again soon.")
+
+			return
+		}
+		if err != nil {
+			slog.WarnContext(r, "Socket refused: the address holds too many sockets.", "ip", r.IP())
+			_ = conn.Close(websocket.StatusTryAgainLater, "Too many battles are open from your network. Close one and try again.")
 
 			return
 		}
 		defer release()
 
-		slog.InfoContext(r, "Game socket opened.", "ip", r.IP())
+		slog.InfoContext(r, "Viewer socket opened.", "ip", r.IP())
 		_ = world.Serve(hr.Context(), conn)
 	}))(r)
 }

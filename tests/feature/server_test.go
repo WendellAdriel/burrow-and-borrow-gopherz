@@ -29,8 +29,8 @@ func TestLinkRefusesAWrongSecret(t *testing.T) {
 func TestLinkGreetsThePeerAndRefusesAnotherFaction(t *testing.T) {
 	conn, _ := dial(t, "/link", tests.LinkSecret)
 
-	assertRead(t, conn, websocket.MessageText, []byte(`{"type":"hello","protocol":1,"faction":"gopherz"}`))
-	write(t, conn, websocket.MessageText, []byte(`{"type":"hello","protocol":1,"faction":"gopherz"}`))
+	assertRead(t, conn, websocket.MessageText, []byte(`{"type":"hello","protocol":2,"faction":"gopherz"}`))
+	write(t, conn, websocket.MessageText, []byte(`{"type":"hello","protocol":2,"faction":"gopherz"}`))
 
 	_, _, err := conn.Read(t.Context())
 	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
@@ -61,7 +61,7 @@ func TestStatsLetTheClientReadBothFactions(t *testing.T) {
 		AssertOK().
 		AssertHeader("Access-Control-Allow-Origin", tests.ClientURL).
 		AssertJSONPath("linkUp", false).
-		AssertJSONPath("factions.crustaceanz.score", 0).
+		AssertJSONPath("factions.crustaceanz.kills", 0).
 		AssertJSONMissingPath("linkRttMillis")
 }
 

@@ -11,13 +11,14 @@ const claimTimeout = 1.0
 // peer is what this server knows about the Crustaceanz side while the link is up. The arena's
 // lock guards it.
 type peer struct {
-	session   *session
-	players   map[uint32]Player
-	powerUps  []powerUp
-	claims    map[uint8]float64
-	outbox    []Event
-	meter     *Meter
-	scores    []LinkScore
+	session  *session
+	troops   map[uint32]Troop
+	powerUps []powerUp
+	claims   map[uint8]float64
+	outbox   []Event
+	// stats is Crustaceanz's latest report on the running battle. It outlives a dropped link, so the
+	// battle keeps the totals last heard.
+	stats     *LinkStats
 	rttMillis float64
 	// openedAt is when the latest session opened, so the dialer can tell a lasting one.
 	openedAt time.Time
@@ -59,11 +60,11 @@ func (a *Arena) drop(s *session) {
 	a.forget()
 }
 
-// forget clears the other side's players, bullets, power-ups, and numbers.
+// forget clears the other side's troops, bullets, power-ups, and link numbers.
 func (a *Arena) forget() {
-	a.peer.players = map[uint32]Player{}
+	a.peer.troops = map[uint32]Troop{}
 	a.peer.claims = map[uint8]float64{}
-	a.peer.outbox, a.peer.meter, a.peer.scores, a.peer.rttMillis = nil, nil, nil, 0
+	a.peer.outbox, a.peer.rttMillis = nil, 0
 	for i := range a.peer.powerUps {
 		a.peer.powerUps[i].waiting = false
 	}
@@ -80,9 +81,9 @@ func (a *Arena) forget() {
 // tickMessage encodes this step's link tick: every Gopher and the queued events. Events over the
 // cap wait for the next tick. The caller holds the write lock.
 func (a *Arena) tickMessage() []byte {
-	t := LinkTick{Tick: a.tick, Players: make([]Player, 0, len(a.players))}
-	for _, p := range a.players {
-		t.Players = append(t.Players, p.record(a.now))
+	t := LinkTick{Tick: a.tick, Troops: make([]Troop, 0, len(a.troops))}
+	for _, p := range a.troops {
+		t.Troops = append(t.Troops, p.record(a.now))
 	}
 	sent := min(len(a.peer.outbox), maxLinkTickEvents)
 	t.Events = a.peer.outbox[:sent]
@@ -94,10 +95,10 @@ func (a *Arena) tickMessage() []byte {
 
 // receive applies the other side's tick. The caller holds the write lock.
 func (a *Arena) receive(t LinkTick) {
-	a.peer.players = make(map[uint32]Player, len(t.Players))
-	for _, p := range t.Players {
+	a.peer.troops = make(map[uint32]Troop, len(t.Troops))
+	for _, p := range t.Troops {
 		if p.ID&CrustaceanBit != 0 {
-			a.peer.players[p.ID] = p
+			a.peer.troops[p.ID] = p
 		}
 	}
 
@@ -108,25 +109,27 @@ func (a *Arena) receive(t LinkTick) {
 				a.bullets = append(a.bullets, bullet{id: e.BulletID, shooter: e.ShooterID, faction: 1, x: e.X, y: e.Y, angle: e.Angle})
 			}
 		case EventClaim:
-			a.grant(e.PowerUpID, e.PlayerID)
+			a.grant(e.PowerUpID, e.TroopID)
 		case EventPickup:
-			a.pickedUp(e.PowerUpID, e.PlayerID)
+			a.pickedUp(e.PowerUpID, e.TroopID)
 		case EventSpawn:
 			if spot := a.remoteSpot(e.PowerUpID); spot != nil {
 				spot.waiting = true
 			}
 		case EventHit:
-			a.removeBullet(e.BulletID)
-			a.award(e.ShooterID, hitPoints)
+			if _, ours := a.battle.tallies[e.ShooterID]; ours {
+				a.battle.totals.Hits++
+				a.removeBullet(e.BulletID)
+			}
 		case EventKill:
-			a.award(e.ShooterID, killPoints)
+			a.scored(e.ShooterID, e.BulletID)
 		case EventSpecial:
 		}
 	}
 }
 
 // grant hands one of our power-ups to the first Crustacean that claims it.
-func (a *Arena) grant(id uint8, player uint32) {
+func (a *Arena) grant(id uint8, troop uint32) {
 	for i := range a.powerUps {
 		spot := &a.powerUps[i]
 		if spot.id != id || !spot.waiting {
@@ -134,19 +137,19 @@ func (a *Arena) grant(id uint8, player uint32) {
 		}
 		spot.waiting = false
 		spot.respawnAt = a.now + powerUpRespawn
-		a.emit(Event{Type: EventPickup, PowerUpID: id, PlayerID: player})
+		a.emit(Event{Type: EventPickup, PowerUpID: id, TroopID: troop})
 	}
 }
 
 // pickedUp applies the owner's answer to a claim: the effect when it was ours, nothing otherwise.
-func (a *Arena) pickedUp(id uint8, player uint32) {
+func (a *Arena) pickedUp(id uint8, troop uint32) {
 	spot := a.remoteSpot(id)
 	if spot == nil {
 		return
 	}
 	spot.waiting = false
 	delete(a.peer.claims, id)
-	if p, ok := a.players[player]; ok && p.alive {
+	if p, ok := a.troops[troop]; ok && p.alive {
 		a.apply(p, spot.kind)
 	}
 }
@@ -155,14 +158,14 @@ func (a *Arena) pickedUp(id uint8, player uint32) {
 func (a *Arena) claim(p *Fighter) {
 	for i := range a.peer.powerUps {
 		spot := &a.peer.powerUps[i]
-		if !spot.waiting || math.Hypot(p.x-spot.x, p.y-spot.y) > playerRadius+powerUpRadius {
+		if !spot.waiting || math.Hypot(p.x-spot.x, p.y-spot.y) > troopRadius+powerUpRadius {
 			continue
 		}
 		if _, pending := a.peer.claims[spot.id]; pending {
 			continue
 		}
 		a.peer.claims[spot.id] = a.now + claimTimeout
-		a.emit(Event{Type: EventClaim, PowerUpID: spot.id, PlayerID: p.ID})
+		a.emit(Event{Type: EventClaim, PowerUpID: spot.id, TroopID: p.ID})
 	}
 }
 
@@ -185,24 +188,13 @@ func (a *Arena) remoteSpot(id uint8) *powerUp {
 	return nil
 }
 
+// removeBullet drops one of our bullets that hit, if it is still flying here.
 func (a *Arena) removeBullet(id uint32) {
 	for i, b := range a.bullets {
-		if b.id == id {
+		if b.id == id && b.faction == factionOf(0) {
 			a.bullets = append(a.bullets[:i], a.bullets[i+1:]...)
 
 			return
 		}
 	}
-}
-
-// remoteHumans counts the humans on the other side from their records' flags.
-func (a *Arena) remoteHumans() int {
-	n := 0
-	for _, p := range a.peer.players {
-		if p.Flags&FlagHuman != 0 {
-			n++
-		}
-	}
-
-	return n
 }

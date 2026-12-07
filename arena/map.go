@@ -31,13 +31,16 @@ type PowerUpSpot struct {
 	Y    float64 `json:"y"`
 }
 
-// Map is the shared arena from protocol/map.json.
+// Map is the shared battlefield from protocol/map.json, with its obstacles indexed by grid square.
 type Map struct {
 	Width     float64         `json:"width"`
 	Height    float64         `json:"height"`
 	Spawns    map[string]Rect `json:"spawns"`
 	Obstacles []Obstacle      `json:"obstacles"`
 	PowerUps  []PowerUpSpot   `json:"powerUps"`
+
+	cols  int
+	cells [][]int
 }
 
 // LoadMap parses the embedded protocol/map.json, rejecting unknown obstacle and power-up kinds.
@@ -56,6 +59,7 @@ func LoadMap() (Map, error) {
 			return Map{}, fmt.Errorf("power-up %d has unknown kind %q", i, p.Kind)
 		}
 	}
+	m.index()
 
 	return m, nil
 }

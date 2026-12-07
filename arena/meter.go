@@ -2,12 +2,10 @@ package arena
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
 	"runtime"
-	"slices"
 	"strconv"
 	"sync/atomic"
 	"syscall"
@@ -20,7 +18,6 @@ const (
 	// minCPUWindow is the shortest window a CPU reading covers. Over a few milliseconds, a burst of
 	// work elsewhere in the process reads as several CPUs' worth.
 	minCPUWindow = 100 * time.Millisecond
-	topScores    = 10
 )
 
 // meter counts the arena's work between measurements.
@@ -32,9 +29,9 @@ type meter struct {
 	measuredAt time.Time
 	cpuTime    time.Duration
 
-	latest   atomic.Pointer[Meter]
-	stats    atomic.Pointer[Stats]
-	messages atomic.Pointer[[][]byte]
+	latest  atomic.Pointer[Meter]
+	battle  atomic.Pointer[Battle]
+	summary atomic.Pointer[[]outgoing]
 }
 
 func (m *meter) step(took time.Duration) {
@@ -42,7 +39,8 @@ func (m *meter) step(took time.Duration) {
 	m.stepNanos.Add(took.Nanoseconds())
 }
 
-// Measure refreshes the meter and the scores. A tick runs it once a second.
+// Measure refreshes the meter, tells the peer our totals, and builds the battle so far for viewers
+// and GET /stats. A tick runs it once a second.
 func (a *Arena) Measure() error {
 	now := time.Now()
 	window := now.Sub(a.meter.measuredAt)
@@ -67,37 +65,34 @@ func (a *Arena) Measure() error {
 	}
 
 	a.mu.Lock()
-	scores, stats, named := a.tally(&m)
-	var toPeer [][]byte
+	m.Troops, m.Viewers = a.alive(), len(a.viewers)
+	a.battle.sample(m)
+	if a.linked() && a.peer.rttMillis > 0 {
+		a.battle.rttSum += a.peer.rttMillis
+		a.battle.rttSamples++
+	}
+	for _, p := range a.troops {
+		if p.alive {
+			a.checkVeteran(p)
+		}
+	}
+	a.meter.latest.Store(&m)
 	if a.linked() {
-		toPeer = [][]byte{
-			mustJSON(LinkScores{Type: "scores", Players: a.linkScores()}),
-			mustJSON(LinkMeter{Type: "meter", Meter: m}),
-		}
-		for _, message := range toPeer {
-			a.peer.session.send(websocket.MessageText, message)
-		}
+		a.peer.session.send(websocket.MessageText, mustJSON(a.linkStats(false)))
 	}
+	b := a.merged()
+	a.battle.aceID, a.battle.veteranID = heroIDs(b)
+	minimap := AppendMinimap(nil, a.dots())
 	a.mu.Unlock()
-	if a.config.Record != nil {
-		for _, leader := range named {
-			a.config.Record(leader)
-		}
-	}
 
-	meterMessage, err := json.Marshal(MeterMessage{Type: "meter", Gopherz: stats.Meters[FactionGopherz].ref(), Crustaceanz: stats.Meters[FactionCrustaceanz].ref(), LinkRTTMillis: stats.LinkRTTMillis})
+	message, err := json.Marshal(BattleMessage{Type: "battle", Battle: b})
 	if err != nil {
-		return fmt.Errorf("arena: encode meter: %w", err)
-	}
-	scoresMessage, err := json.Marshal(scores)
-	if err != nil {
-		return fmt.Errorf("arena: encode scores: %w", err)
+		return fmt.Errorf("arena: encode battle: %w", err)
 	}
 
 	a.meter.measuredAt, a.meter.cpuTime = now, cpuTime
-	a.meter.latest.Store(&m)
-	a.meter.stats.Store(&stats)
-	a.meter.messages.Store(&[][]byte{meterMessage, scoresMessage})
+	a.meter.battle.Store(&b)
+	a.meter.summary.Store(&[]outgoing{{websocket.MessageBinary, minimap}, {websocket.MessageText, message}})
 
 	return nil
 }
@@ -111,74 +106,108 @@ func (a *Arena) Meter() Meter {
 	return Meter{}
 }
 
-func (a *Arena) meterMessages() [][]byte {
-	if messages := a.meter.messages.Load(); messages != nil {
+// summary is the minimap and the battle message viewers get once a second.
+func (a *Arena) summary() []outgoing {
+	if messages := a.meter.summary.Load(); messages != nil {
 		return *messages
 	}
 
 	return nil
 }
 
-// tally counts both factions and ranks the top scorers across the arena, filling in m's
-// headcount. It also returns every human, for the hall of fame. The caller holds the write lock.
-func (a *Arena) tally(m *Meter) (Scores, Stats, []Leader) {
-	ours := FactionScore{Players: len(a.players)}
-	top := make([]Leader, 0, len(a.players)+len(a.peer.scores))
-	for _, p := range a.players {
-		ours.Score += p.score
-		if !p.Bot {
-			ours.Humans++
-		}
-		top = append(top, Leader{Name: a.nameOf(p.ID), Faction: FactionGopherz, Score: p.score, Bot: p.Bot})
-	}
-	m.Players = ours.Players
-
-	var theirs FactionScore
-	for _, p := range a.peer.scores {
-		theirs.Score += p.Score
-		theirs.Players++
-		if !p.Bot {
-			theirs.Humans++
-		}
-		top = append(top, Leader{Name: p.Name, Faction: FactionCrustaceanz, Score: p.Score, Bot: p.Bot})
+// Stats returns the latest battle so far, for GET /stats.
+func (a *Arena) Stats() Battle {
+	if b := a.meter.battle.Load(); b != nil {
+		return *b
 	}
 
-	named := slices.DeleteFunc(slices.Clone(top), func(l Leader) bool {
-		return l.Bot
-	})
-	slices.SortFunc(top, func(x, y Leader) int {
-		return cmp.Or(cmp.Compare(y.Score, x.Score), cmp.Compare(x.Faction, y.Faction), cmp.Compare(x.Name, y.Name))
-	})
-	factions := map[Faction]FactionScore{FactionGopherz: ours, FactionCrustaceanz: theirs}
-	stats := Stats{LinkUp: a.linked(), Factions: factions, Meters: map[Faction]Meter{FactionGopherz: *m}}
-	if a.peer.meter != nil {
-		stats.Meters[FactionCrustaceanz] = *a.peer.meter
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+
+	return a.merged()
+}
+
+// linkStats is our faction's battle so far, for the peer. The caller holds the write lock.
+func (a *Arena) linkStats(final bool) LinkStats {
+	totals := a.battle.totals
+	totals.Alive = a.alive()
+	lead := a.battle.lead
+
+	return LinkStats{
+		Type: "stats", Battle: a.battle.id, Process: a.process, Final: final,
+		Totals: totals, Ace: a.battle.ace, Veteran: a.battle.veteran,
+		Viewers: len(a.viewers), Meter: a.Meter(), Runtime: a.battle.runtime, Lead: &lead,
+	}
+}
+
+// merged is the battle so far on both sides. The caller holds a lock.
+func (a *Arena) merged() Battle {
+	ours := a.battle.totals
+	ours.Alive = a.alive()
+	b := Battle{
+		ID: a.battle.id, StartedAt: a.battle.startedAtText(), EndsAt: a.battle.endsAtText(),
+		LinkUp: a.linked(), Viewers: len(a.viewers),
+		LeadChanges: a.battle.lead.Changes, BiggestLead: a.battle.lead.Biggest,
+		Factions: map[Faction]Totals{FactionGopherz: ours, FactionCrustaceanz: {}},
+		Ace:      a.battle.ace, Veteran: a.battle.veteran,
+		Runtime: map[Faction]Runtime{FactionGopherz: a.battle.runtime},
+		Meters:  map[Faction]Meter{FactionGopherz: a.Meter()},
+	}
+	if a.battle.rttSamples > 0 {
+		b.AverageLinkRTTMillis = a.battle.rttSum / float64(a.battle.rttSamples)
 	}
 	if a.linked() && a.peer.rttMillis > 0 {
 		rtt := a.peer.rttMillis
-		stats.LinkRTTMillis = &rtt
+		b.LinkRTTMillis = &rtt
 	}
 
-	return Scores{Type: "scores", Factions: factions, Top: top[:min(len(top), topScores)]}, stats, named
+	theirs := a.peer.stats
+	if theirs == nil {
+		return b
+	}
+	b.Factions[FactionCrustaceanz] = theirs.Totals
+	b.Runtime[FactionCrustaceanz] = theirs.Runtime
+	b.Viewers += theirs.Viewers
+	b.Ace = betterAce(b.Ace, theirs.Ace)
+	b.Veteran = betterVeteran(b.Veteran, theirs.Veteran)
+	if a.linked() {
+		b.Meters[FactionCrustaceanz] = theirs.Meter
+	}
+
+	return b
 }
 
-// linkScores lists every Gopher's score for the peer. The caller holds a lock.
-func (a *Arena) linkScores() []LinkScore {
-	scores := make([]LinkScore, 0, len(a.players))
-	for _, p := range a.players {
-		scores = append(scores, LinkScore{ID: p.ID, Name: a.nameOf(p.ID), Score: p.score, Bot: p.Bot})
+// betterAce keeps the ace with more kills, or the one that got there first.
+func betterAce(x, y *Ace) *Ace {
+	if x == nil || (y != nil && (y.Kills > x.Kills || (y.Kills == x.Kills && y.At < x.At))) {
+		return y
 	}
 
-	return scores
+	return x
 }
 
-// Stats returns the latest snapshot of the shared arena for GET /stats.
-func (a *Arena) Stats() Stats {
-	if stats := a.meter.stats.Load(); stats != nil {
-		return *stats
+func betterVeteran(x, y *Veteran) *Veteran {
+	if x == nil || (y != nil && y.Seconds > x.Seconds) {
+		return y
 	}
 
-	return Stats{Factions: map[Faction]FactionScore{FactionGopherz: {}, FactionCrustaceanz: {}}, Meters: map[Faction]Meter{}}
+	return x
+}
+
+func heroIDs(b Battle) (ace, veteran uint32) {
+	if b.Ace != nil {
+		ace = b.Ace.ID
+	}
+	if b.Veteran != nil {
+		veteran = b.Veteran.ID
+	}
+
+	return ace, veteran
+}
+
+// heroes are the IDs of the Ace and the Veteran as of the latest measure. The caller holds a lock.
+func (a *Arena) heroes() (ace, veteran uint32) {
+	return a.battle.aceID, a.battle.veteranID
 }
 
 func mustJSON(value any) []byte {

@@ -7,8 +7,8 @@ import (
 
 const (
 	linkTickKind      = 16
-	maxLinkPlayers    = 128
-	maxLinkTickEvents = 1024
+	maxLinkTroops     = 1024
+	maxLinkTickEvents = 4096
 )
 
 // EventType names a link event. The values are the wire bytes.
@@ -30,28 +30,28 @@ type Event struct {
 	BulletID  uint32
 	ShooterID uint32
 	VictimID  uint32
-	PlayerID  uint32
+	TroopID   uint32
 	PowerUpID uint8
 	X, Y      float64
 	Angle     float64
 }
 
-// LinkTick is what one server tells the other each tick: its own faction's players and events.
+// LinkTick is what one server tells the other each tick: its own faction's troops and events.
 type LinkTick struct {
-	Tick    uint32
-	Players []Player
-	Events  []Event
+	Tick   uint32
+	Troops []Troop
+	Events []Event
 }
 
 // AppendLinkTick appends t to buf, skipping events of unknown type and dropping anything over the caps.
 func AppendLinkTick(buf []byte, t *LinkTick) []byte {
-	playerCount := min(len(t.Players), maxLinkPlayers)
+	troopCount := min(len(t.Troops), maxLinkTroops)
 
 	buf = append(buf, linkTickKind)
 	buf = binary.LittleEndian.AppendUint32(buf, t.Tick)
-	buf = binary.LittleEndian.AppendUint16(buf, uint16(playerCount))
-	for i := range playerCount {
-		buf = appendPlayer(buf, &t.Players[i])
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(troopCount))
+	for i := range troopCount {
+		buf = appendTroop(buf, &t.Troops[i])
 	}
 	countAt := len(buf)
 	buf = append(buf, 0, 0)
@@ -79,15 +79,15 @@ func DecodeLinkTick(data []byte) (LinkTick, error) {
 	}
 
 	t := LinkTick{Tick: r.u32()}
-	playerCount := int(r.u16())
-	if playerCount > maxLinkPlayers {
-		return LinkTick{}, fmt.Errorf("tick has %d players, over %d", playerCount, maxLinkPlayers)
+	troopCount := int(r.u16())
+	if troopCount > maxLinkTroops {
+		return LinkTick{}, fmt.Errorf("tick has %d troops, over %d", troopCount, maxLinkTroops)
 	}
-	for range playerCount {
+	for range troopCount {
 		if r.err != nil {
 			break
 		}
-		t.Players = append(t.Players, r.player())
+		t.Troops = append(t.Troops, r.troop())
 	}
 
 	eventCount := int(r.u16())
@@ -116,16 +116,13 @@ func appendEvent(buf []byte, e *Event) []byte {
 		buf = binary.LittleEndian.AppendUint32(buf, e.ShooterID)
 		buf = appendAngle(appendPosition(appendPosition(buf, e.X), e.Y), e.Angle)
 	case EventSpecial:
-		buf = binary.LittleEndian.AppendUint32(buf, e.PlayerID)
+		buf = binary.LittleEndian.AppendUint32(buf, e.TroopID)
 	case EventClaim, EventPickup:
-		buf = binary.LittleEndian.AppendUint32(append(buf, e.PowerUpID), e.PlayerID)
+		buf = binary.LittleEndian.AppendUint32(append(buf, e.PowerUpID), e.TroopID)
 	case EventSpawn:
 		buf = append(buf, e.PowerUpID)
-	case EventHit:
+	case EventHit, EventKill:
 		buf = binary.LittleEndian.AppendUint32(buf, e.BulletID)
-		buf = binary.LittleEndian.AppendUint32(buf, e.ShooterID)
-		buf = binary.LittleEndian.AppendUint32(buf, e.VictimID)
-	case EventKill:
 		buf = binary.LittleEndian.AppendUint32(buf, e.ShooterID)
 		buf = binary.LittleEndian.AppendUint32(buf, e.VictimID)
 	}
@@ -140,15 +137,13 @@ func (r *reader) event() Event {
 		e.BulletID, e.ShooterID = r.u32(), r.u32()
 		e.X, e.Y, e.Angle = r.position(), r.position(), r.angle()
 	case EventSpecial:
-		e.PlayerID = r.u32()
+		e.TroopID = r.u32()
 	case EventClaim, EventPickup:
-		e.PowerUpID, e.PlayerID = r.u8(), r.u32()
+		e.PowerUpID, e.TroopID = r.u8(), r.u32()
 	case EventSpawn:
 		e.PowerUpID = r.u8()
-	case EventHit:
+	case EventHit, EventKill:
 		e.BulletID, e.ShooterID, e.VictimID = r.u32(), r.u32(), r.u32()
-	case EventKill:
-		e.ShooterID, e.VictimID = r.u32(), r.u32()
 	default:
 		r.fail(fmt.Errorf("unknown event type %d", e.Type))
 	}

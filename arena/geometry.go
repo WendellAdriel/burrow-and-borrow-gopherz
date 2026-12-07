@@ -15,9 +15,47 @@ func powerUpKind(kind string) uint8 {
 	return powerUpRapid
 }
 
+// gridCell is the side of the squares that index obstacles, so a troop or a bullet only checks the
+// obstacles around it.
+const gridCell = 256.0
+
+// index lists, for every grid square, the obstacles that overlap it.
+func (m *Map) index() {
+	m.cols = int(math.Ceil(m.Width / gridCell))
+	m.cells = make([][]int, m.cols*int(math.Ceil(m.Height/gridCell)))
+	for i, o := range m.Obstacles {
+		left, top, right, bottom := o.X, o.Y, o.X+o.W, o.Y+o.H
+		if o.Kind == "circle" {
+			left, top, right, bottom = o.X-o.R, o.Y-o.R, o.X+o.R, o.Y+o.R
+		}
+		m.eachCell(left, top, right, bottom, func(cell int) { m.cells[cell] = append(m.cells[cell], i) })
+	}
+}
+
+// eachCell calls visit for every grid square the box touches, clamped to the map.
+func (m *Map) eachCell(left, top, right, bottom float64, visit func(cell int)) {
+	rows := len(m.cells) / m.cols
+	clamp := func(v float64, n int) int { return min(max(int(v/gridCell), 0), n-1) }
+	for row := clamp(top, rows); row <= clamp(bottom, rows); row++ {
+		for col := clamp(left, m.cols); col <= clamp(right, m.cols); col++ {
+			visit(row*m.cols + col)
+		}
+	}
+}
+
+// near calls visit for the obstacles around the box. An obstacle in several squares comes up once
+// per square, which push and trace both tolerate.
+func (m *Map) near(left, top, right, bottom float64, visit func(o *Obstacle)) {
+	m.eachCell(left, top, right, bottom, func(cell int) {
+		for _, i := range m.cells[cell] {
+			visit(&m.Obstacles[i])
+		}
+	})
+}
+
 // push moves a circle at (x, y) out of every obstacle and back inside the arena.
 func (m *Map) push(x, y, radius float64) (float64, float64) {
-	for _, o := range m.Obstacles {
+	m.near(x-radius, y-radius, x+radius, y+radius, func(o *Obstacle) {
 		if o.Kind == "circle" {
 			dx, dy := x-o.X, y-o.Y
 			d := math.Hypot(dx, dy)
@@ -28,19 +66,19 @@ func (m *Map) push(x, y, radius float64) (float64, float64) {
 				x, y = o.X+dx/d*gap, o.Y+dy/d*gap
 			}
 
-			continue
+			return
 		}
 
 		cx, cy := min(max(x, o.X), o.X+o.W), min(max(y, o.Y), o.Y+o.H)
 		dx, dy := x-cx, y-cy
 		d := math.Hypot(dx, dy)
 		if d >= radius {
-			continue
+			return
 		}
 		if d > 0 {
 			x, y = cx+dx/d*radius, cy+dy/d*radius
 
-			continue
+			return
 		}
 
 		// The center is inside the rectangle: leave by the nearest side.
@@ -55,7 +93,7 @@ func (m *Map) push(x, y, radius float64) (float64, float64) {
 		default:
 			y = o.Y + o.H + radius
 		}
-	}
+	})
 
 	return min(max(x, radius), m.Width-radius), min(max(y, radius), m.Height-radius)
 }
@@ -64,13 +102,13 @@ func (m *Map) push(x, y, radius float64) (float64, float64) {
 // obstacle or the arena's edge, or +Inf when the whole segment is clear.
 func (m *Map) trace(x, y, dx, dy float64) float64 {
 	stop := math.Inf(1)
-	for _, o := range m.Obstacles {
+	m.near(min(x, x+dx), min(y, y+dy), max(x, x+dx), max(y, y+dy), func(o *Obstacle) {
 		if o.Kind == "circle" {
 			stop = min(stop, segmentCircle(x, y, dx, dy, o.X, o.Y, o.R))
 		} else {
 			stop = min(stop, segmentRect(x, y, dx, dy, o.X, o.Y, o.X+o.W, o.Y+o.H))
 		}
-	}
+	})
 	if edge := segmentLeaves(x, y, dx, dy, m.Width, m.Height); edge <= 1 {
 		stop = min(stop, edge)
 	}

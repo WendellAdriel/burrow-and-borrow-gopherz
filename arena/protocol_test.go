@@ -24,9 +24,10 @@ type vectorFile[T any] struct {
 }
 
 type textVectors struct {
-	Client []json.RawMessage `json:"client"`
+	Viewer []json.RawMessage `json:"viewer"`
 	Server []json.RawMessage `json:"server"`
 	Link   []json.RawMessage `json:"link"`
+	Stats  []json.RawMessage `json:"stats"`
 }
 
 // vectorEvent mirrors a link event in the vector files, where the type is a name.
@@ -35,7 +36,7 @@ type vectorEvent struct {
 	BulletID  uint32  `json:"bulletId"`
 	ShooterID uint32  `json:"shooterId"`
 	VictimID  uint32  `json:"victimId"`
-	PlayerID  uint32  `json:"playerId"`
+	TroopID   uint32  `json:"troopId"`
 	PowerUpID uint8   `json:"powerUpId"`
 	X         float64 `json:"x"`
 	Y         float64 `json:"y"`
@@ -43,9 +44,9 @@ type vectorEvent struct {
 }
 
 type vectorTick struct {
-	Tick    uint32        `json:"tick"`
-	Players []Player      `json:"players"`
-	Events  []vectorEvent `json:"events"`
+	Tick   uint32        `json:"tick"`
+	Troops []Troop       `json:"troops"`
+	Events []vectorEvent `json:"events"`
 }
 
 var eventTypes = map[string]EventType{
@@ -54,15 +55,15 @@ var eventTypes = map[string]EventType{
 }
 
 func (v vectorTick) tick() LinkTick {
-	tick := LinkTick{Tick: v.Tick, Players: v.Players, Events: make([]Event, len(v.Events))}
+	tick := LinkTick{Tick: v.Tick, Troops: v.Troops, Events: make([]Event, len(v.Events))}
 	for i, e := range v.Events {
 		tick.Events[i] = Event{
 			Type: eventTypes[e.Type], BulletID: e.BulletID, ShooterID: e.ShooterID, VictimID: e.VictimID,
-			PlayerID: e.PlayerID, PowerUpID: e.PowerUpID, X: e.X, Y: e.Y, Angle: e.Angle,
+			TroopID: e.TroopID, PowerUpID: e.PowerUpID, X: e.X, Y: e.Y, Angle: e.Angle,
 		}
 	}
-	if len(tick.Players) == 0 {
-		tick.Players = nil
+	if len(tick.Troops) == 0 {
+		tick.Troops = nil
 	}
 	if len(tick.Events) == 0 {
 		tick.Events = nil
@@ -116,22 +117,33 @@ func TestFramesEncodeToTheGoldenBytes(t *testing.T) {
 	}
 }
 
-func TestInputsDecodeFromTheGoldenBytes(t *testing.T) {
-	vectors := load[vectorFile[Input]](t, "input.json")
-	for _, c := range vectors.Cases {
+func TestMinimapsEncodeToTheGoldenBytes(t *testing.T) {
+	type minimap struct {
+		Troops []Dot `json:"troops"`
+	}
+	for _, c := range load[vectorFile[minimap]](t, "minimap.json").Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			got, err := DecodeInput(mustHex(t, c.Hex))
-			if err != nil || got != c.Decoded {
-				t.Fatalf("decoded %+v, %v, want %+v", got, err, c.Decoded)
+			value := parse[minimap](t, c.Value)
+			if got := hex.EncodeToString(AppendMinimap(nil, value.Troops)); got != c.Hex {
+				t.Fatalf("minimap bytes\n got %s\nwant %s", got, c.Hex)
 			}
 		})
 	}
-	for _, c := range vectors.Invalid {
-		t.Run("rejects "+c.Name, func(t *testing.T) {
-			if _, err := DecodeInput(mustHex(t, c.Hex)); err == nil {
-				t.Fatal("decoded an invalid input")
-			}
-		})
+}
+
+func TestTagsReadTheSharedWords(t *testing.T) {
+	vectors := load[struct {
+		Cases []struct {
+			Faction   Faction `json:"faction"`
+			Adjective uint8   `json:"adjective"`
+			Noun      uint8   `json:"noun"`
+			Tag       string  `json:"tag"`
+		} `json:"cases"`
+	}](t, "tags.json")
+	for _, c := range vectors.Cases {
+		if got := Tag(c.Faction, c.Adjective, c.Noun); got != c.Tag {
+			t.Errorf("Tag(%s, %d, %d) = %q, want %q", c.Faction, c.Adjective, c.Noun, got, c.Tag)
+		}
 	}
 }
 
@@ -164,18 +176,16 @@ func TestTextMessagesMatchTheVectors(t *testing.T) {
 		messages []json.RawMessage
 		types    map[string]func() any
 	}{
-		{vectors.Client, map[string]func() any{"join": func() any { return &Join{} }}},
+		{vectors.Viewer, map[string]func() any{"view": func() any { return &View{} }}},
 		{vectors.Server, map[string]func() any{
 			"welcome": func() any { return &Welcome{} },
-			"death":   func() any { return &Death{} },
-			"scores":  func() any { return &Scores{} },
-			"meter":   func() any { return &MeterMessage{} },
+			"battle":  func() any { return &BattleMessage{} },
 		}},
 		{vectors.Link, map[string]func() any{
-			"hello":  func() any { return &Hello{} },
-			"scores": func() any { return &LinkScores{} },
-			"meter":  func() any { return &LinkMeter{} },
+			"hello": func() any { return &Hello{} },
+			"stats": func() any { return &LinkStats{} },
 		}},
+		{vectors.Stats, map[string]func() any{"": func() any { return &Battle{} }}},
 	}
 
 	for _, list := range lists {
@@ -200,15 +210,15 @@ func TestTextMessagesMatchTheVectors(t *testing.T) {
 
 func TestBadNumbersAndUnknownEventsEncodeSafely(t *testing.T) {
 	tick := LinkTick{
-		Players: []Player{{ID: 1, X: math.NaN(), Y: math.Inf(1), Angle: math.Inf(-1)}},
-		Events:  []Event{{}, {Type: EventSpawn, PowerUpID: 3}, {Type: EventKill + 1}},
+		Troops: []Troop{{ID: 1, X: math.NaN(), Y: math.Inf(1), Angle: math.Inf(-1)}},
+		Events: []Event{{}, {Type: EventSpawn, PowerUpID: 3}, {Type: EventKill + 1}},
 	}
 
 	got, err := DecodeLinkTick(AppendLinkTick(nil, &tick))
 
 	want := LinkTick{
-		Players: []Player{{ID: 1, X: 0, Y: maxPosition, Angle: 0}},
-		Events:  []Event{{Type: EventSpawn, PowerUpID: 3}},
+		Troops: []Troop{{ID: 1, X: 0, Y: maxPosition, Angle: 0}},
+		Events: []Event{{Type: EventSpawn, PowerUpID: 3}},
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("decoded %+v, %v, want %+v", got, err, want)
@@ -230,7 +240,7 @@ func TestTheMapKeepsEverythingInsideTheArena(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load map: %v", err)
 	}
-	if m.Width != 3000 || m.Height != 2000 || len(m.Obstacles) == 0 || len(m.PowerUps) == 0 {
+	if m.Width != 8000 || m.Height != 5000 || len(m.Obstacles) == 0 || len(m.PowerUps) == 0 {
 		t.Fatalf("map %vx%v with %d obstacles and %d power-ups", m.Width, m.Height, len(m.Obstacles), len(m.PowerUps))
 	}
 	inside := func(x, y, w, h float64) bool { return x >= 0 && y >= 0 && x+w <= m.Width && y+h <= m.Height }
@@ -246,6 +256,12 @@ func TestTheMapKeepsEverythingInsideTheArena(t *testing.T) {
 	for faction, s := range m.Spawns {
 		if !inside(s.X, s.Y, s.W, s.H) {
 			t.Errorf("%s spawn %+v leaves the arena", faction, s)
+		}
+		for i := range 400 {
+			x, y := s.X+troopRadius+float64(i%20)*(s.W-2*troopRadius)/19, s.Y+troopRadius+float64(i/20)*(s.H-2*troopRadius)/19
+			if m.blocked(x, y, troopRadius) {
+				t.Errorf("%s spawn has an obstacle at (%v, %v)", faction, x, y)
+			}
 		}
 	}
 	for i, p := range m.PowerUps {

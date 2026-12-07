@@ -9,7 +9,6 @@ import (
 
 	"app/handlers/gamesocket"
 	"app/handlers/home"
-	"app/handlers/leaderboard"
 	"app/handlers/link"
 	"app/handlers/stats"
 )
@@ -21,7 +20,6 @@ func Game(route *routing.Router, cfg *config.Config) {
 	route.Get("/link", link.Show).Timeout(0)
 	route.Get("/link/probe", link.Probe).Timeout(0)
 	route.Get("/stats", stats.Show)
-	route.Get("/leaderboard", leaderboard.Index)
 
 	route.Fallback(func(*web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)

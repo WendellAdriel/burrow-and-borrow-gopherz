@@ -8,3 +8,8 @@ import _ "embed"
 //
 //go:embed map.json
 var Map []byte
+
+// Tags is protocol/tags.json, the words troop tags are made of.
+//
+//go:embed tags.json
+var Tags []byte

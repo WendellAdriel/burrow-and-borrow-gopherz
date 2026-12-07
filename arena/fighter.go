@@ -1,56 +1,60 @@
 package arena
 
-import (
-	"fmt"
-	"strings"
-	"sync/atomic"
-	"unicode"
-)
+import "sync/atomic"
 
-// Fighter is one Gopher in the arena. Its goroutine sets its input and the arena's step moves it,
-// so its state is guarded by the arena's lock while input is a lock-free atomic.
+// Input is what a troop's goroutine decides each step: where to walk, where to aim, and whether to
+// shoot or use the special.
+type Input struct {
+	Fire      bool
+	Special   bool
+	MoveAngle float64
+	MovePower uint8
+	AimAngle  float64
+}
+
+// Fighter is one Gopher on the battlefield. Its goroutine sets its input and the arena's step moves
+// it, so its state is guarded by the arena's lock while input is a lock-free atomic.
 type Fighter struct {
-	ID   uint32
-	Name string
-	Bot  bool
+	ID            uint32
+	Adjective     uint8
+	Noun          uint8
+	Reinforcement bool
 
 	x, y, angle    float64
 	hp             uint8
 	alive          bool
-	score          uint32
-	respawnAt      float64
+	bornAt         float64
 	protectedUntil float64
 	speedUntil     float64
 	rapidUntil     float64
 	specialReadyAt float64
 	nextFireAt     float64
 	wasFiring      bool
-	killer         string
-	killerFaction  Faction
 
 	input atomic.Pointer[Input]
-	// pongDue is set by a ping and cleared when the stream answers it after the next frame.
-	pongDue atomic.Bool
-	wake    chan struct{}
-	done    chan struct{}
+	wake  chan struct{}
+	done  chan struct{}
 }
 
-func newFighter(id uint32, name string, bot bool) *Fighter {
+func newFighter(id uint32, reinforcement bool) *Fighter {
+	adjective, noun := randomTag(FactionGopherz)
+
 	return &Fighter{
-		ID:   id,
-		Name: name,
-		Bot:  bot,
-		wake: make(chan struct{}, 1),
-		done: make(chan struct{}),
+		ID:            id,
+		Adjective:     adjective,
+		Noun:          noun,
+		Reinforcement: reinforcement,
+		wake:          make(chan struct{}, 1),
+		done:          make(chan struct{}),
 	}
 }
 
-// SetInput replaces the Gopher's controls; the next step applies them.
+// SetInput replaces the troop's controls; the next step applies them.
 func (p *Fighter) SetInput(input Input) {
 	p.input.Store(&input)
 }
 
-// Input returns the Gopher's latest controls.
+// Input returns the troop's latest controls.
 func (p *Fighter) Input() Input {
 	if input := p.input.Load(); input != nil {
 		return *input
@@ -59,7 +63,12 @@ func (p *Fighter) Input() Input {
 	return Input{}
 }
 
-// wakeUp tells the Gopher's goroutine a step happened, dropping the signal if one is pending.
+// Tag is the troop's name on the battlefield, such as "Brave Gopher".
+func (p *Fighter) Tag() string {
+	return Tag(FactionGopherz, p.Adjective, p.Noun)
+}
+
+// wakeUp tells the troop's goroutine a step happened, dropping the signal if one is pending.
 func (p *Fighter) wakeUp() {
 	select {
 	case p.wake <- struct{}{}:
@@ -67,11 +76,11 @@ func (p *Fighter) wakeUp() {
 	}
 }
 
-// flags returns the player record flags at the world time now.
+// flags returns the troop record flags at the world time now.
 func (p *Fighter) flags(now float64) uint8 {
 	var flags uint8
-	if !p.Bot {
-		flags |= FlagHuman
+	if p.Reinforcement {
+		flags |= FlagReinforcement
 	}
 	if active(now, p.protectedUntil) {
 		flags |= FlagProtected
@@ -86,33 +95,9 @@ func (p *Fighter) flags(now float64) uint8 {
 	return flags
 }
 
-func (p *Fighter) record(now float64) Player {
-	return Player{ID: p.ID, X: p.x, Y: p.y, Angle: p.angle, HP: p.hp, Flags: p.flags(now), Name: p.Name}
-}
-
-// CleanName trims a join name, drops control characters, and cuts it to MaxNameBytes without
-// splitting a character. It returns "" when nothing is left or the cut name is offensive. The cut
-// comes first because it can turn a clean name into an offensive one.
-func CleanName(name string) string {
-	name = strings.TrimSpace(CutName(strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-
-		return r
-	}, name))))
-	if isOffensive(name) {
-		return ""
+func (p *Fighter) record(now float64) Troop {
+	return Troop{
+		ID: p.ID, X: p.x, Y: p.y, Angle: p.angle, HP: p.hp, Flags: p.flags(now),
+		Adjective: p.Adjective, Noun: p.Noun,
 	}
-
-	return name
-}
-
-// BotName names a bot from its ID, as protocol/PROTOCOL.md specifies.
-func BotName(id uint32) string {
-	if id&CrustaceanBit != 0 {
-		return fmt.Sprintf("Ferris #%d", id&^CrustaceanBit)
-	}
-
-	return fmt.Sprintf("Gopher #%d", id)
 }

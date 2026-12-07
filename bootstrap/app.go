@@ -21,7 +21,7 @@ func Options() laravel.Options {
 			Bare:   routes.Game,
 			Health: "/up",
 		},
-		// Without DATABASE_URL, as in a local run, the hall of fame lives in memory only.
+		// Without DATABASE_URL, as in a local run, battles are not saved.
 		Drivers:    []db.Driver{postgres.Driver},
 		Migrations: migrations.All,
 
@@ -54,16 +54,6 @@ func Options() laravel.Options {
 					app.Arena.Redial(ctx, app.PeerURL, app.LinkSecret)
 
 					return nil
-				},
-			},
-			{
-				Name:  "leaderboard-save",
-				Every: 10 * time.Second,
-				When:  onServer,
-				// A deploy stops the process, so the last scores are saved on the way out.
-				RunOnShutdown: true,
-				Run: func(ctx context.Context) error {
-					return services.From(ctx).Leaderboard.Save(ctx)
 				},
 			},
 		},

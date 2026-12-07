@@ -33,7 +33,7 @@ func fakeCrustaceanz(t *testing.T) (url string, auth, first chan string) {
 		}
 		first <- string(data)
 		_ = conn.Write(r.Context(), websocket.MessageText, hello)
-		tick := AppendLinkTick(nil, &LinkTick{Players: []Player{crab(1, 100, 100, 0)}})
+		tick := AppendLinkTick(nil, &LinkTick{Troops: []Troop{crab(1, 100, 100)}})
 		_ = conn.Write(r.Context(), websocket.MessageBinary, tick)
 
 		_, _, _ = conn.Read(r.Context())
@@ -54,7 +54,7 @@ func eventually(t *testing.T, what string, check func() bool) {
 	}
 }
 
-func TestRedialLinksToThePeerAndMirrorsItsPlayers(t *testing.T) {
+func TestRedialLinksToThePeerAndMirrorsItsTroops(t *testing.T) {
 	a := newArena(t, 0)
 	url, auth, first := fakeCrustaceanz(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -71,7 +71,7 @@ func TestRedialLinksToThePeerAndMirrorsItsPlayers(t *testing.T) {
 	eventually(t, "the mirror arrives", func() bool {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		_, ok := a.peer.players[CrustaceanBit|1]
+		_, ok := a.peer.troops[CrustaceanBit|1]
 
 		return a.linked() && ok
 	})

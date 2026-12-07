@@ -5,50 +5,47 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"unicode/utf8"
 )
 
-// Wire format from protocol/PROTOCOL.md, version 1.
+// Wire format from protocol/PROTOCOL.md, version 2.
 const (
-	ProtocolVersion = 1
+	ProtocolVersion = 2
 
-	FlagHuman     = 1 << 0
-	FlagShield    = 1 << 1
-	FlagProtected = 1 << 2
-	FlagSpeed     = 1 << 3
-	FlagRapid     = 1 << 4
-
-	ButtonFire    = 1 << 0
-	ButtonSpecial = 1 << 1
+	FlagReinforcement = 1 << 0
+	FlagShield        = 1 << 1
+	FlagProtected     = 1 << 2
+	FlagSpeed         = 1 << 3
+	FlagRapid         = 1 << 4
 
 	FrameLinkUp = 1 << 0
 
-	// CrustaceanBit is set on every Crustaceanz player and bullet ID.
+	// CrustaceanBit is set on every Crustaceanz troop and bullet ID.
 	CrustaceanBit = 1 << 31
 
-	MaxNameBytes = 16
-
 	frameKind       = 1
-	inputKind       = 1
-	inputSize       = 7
-	maxFramePlayers = 96
-	maxFrameBullets = 256
-	maxFramePowerUp = 16
-	fixedScale      = 16
-	maxPosition     = 4095.9375
+	minimapKind     = 2
+	maxFrameTroops  = 600
+	maxFrameBullets = 1024
+	maxFramePowerUp = 48
+	maxMinimap      = 2048
+	minimapCell     = 32
+	fixedScale      = 8
+	maxPosition     = 8191.875
 )
 
 var errTruncated = errors.New("message ends early")
 
-// Player is the player record shared by client frames and the link tick.
-type Player struct {
-	ID    uint32  `json:"id"`
-	X     float64 `json:"x"`
-	Y     float64 `json:"y"`
-	Angle float64 `json:"angle"`
-	HP    uint8   `json:"hp"`
-	Flags uint8   `json:"flags"`
-	Name  string  `json:"name"`
+// Troop is the troop record shared by viewer frames and the link tick. Adjective and Noun index the
+// words in protocol/tags.json.
+type Troop struct {
+	ID        uint32  `json:"id"`
+	X         float64 `json:"x"`
+	Y         float64 `json:"y"`
+	Angle     float64 `json:"angle"`
+	HP        uint8   `json:"hp"`
+	Flags     uint8   `json:"flags"`
+	Adjective uint8   `json:"adjective"`
+	Noun      uint8   `json:"noun"`
 }
 
 type Bullet struct {
@@ -65,43 +62,41 @@ type PowerUp struct {
 	Y    float64 `json:"y"`
 }
 
-// Frame is what one player sees in one tick. Players[0] is always the receiving player.
+// Frame is what one viewer sees in one frame: the troops, bullets and power-ups in their view.
 type Frame struct {
 	Tick     uint32    `json:"tick"`
 	Flags    uint8     `json:"flags"`
-	Special  uint8     `json:"special"`
-	Respawn  uint8     `json:"respawn"`
-	Score    uint32    `json:"score"`
-	Players  []Player  `json:"players"`
+	Ace      uint32    `json:"ace"`
+	Veteran  uint32    `json:"veteran"`
+	Troops   []Troop   `json:"troops"`
 	Bullets  []Bullet  `json:"bullets"`
 	PowerUps []PowerUp `json:"powerUps"`
 }
 
-// Input is a player's controls, sent by the client whenever they change.
-type Input struct {
-	Fire      bool    `json:"fire"`
-	Special   bool    `json:"special"`
-	MoveAngle float64 `json:"moveAngle"`
-	MovePower uint8   `json:"movePower"`
-	AimAngle  float64 `json:"aimAngle"`
+// Dot is one troop on the minimap: its cell of minimapCell units and its faction.
+type Dot struct {
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+	Faction uint8   `json:"faction"`
 }
 
-// AppendFrame appends f to buf, dropping players, bullets, and power-ups over the caps.
+// AppendFrame appends f to buf, dropping troops, bullets, and power-ups over the caps.
 func AppendFrame(buf []byte, f *Frame) []byte {
-	playerCount := min(len(f.Players), maxFramePlayers)
+	troopCount := min(len(f.Troops), maxFrameTroops)
 	bulletCount := min(len(f.Bullets), maxFrameBullets)
 	powerUpCount := min(len(f.PowerUps), maxFramePowerUp)
 
 	buf = append(buf, frameKind)
 	buf = binary.LittleEndian.AppendUint32(buf, f.Tick)
-	buf = append(buf, f.Flags, f.Special, f.Respawn)
-	buf = binary.LittleEndian.AppendUint32(buf, f.Score)
-	buf = binary.LittleEndian.AppendUint16(buf, uint16(playerCount))
+	buf = append(buf, f.Flags)
+	buf = binary.LittleEndian.AppendUint32(buf, f.Ace)
+	buf = binary.LittleEndian.AppendUint32(buf, f.Veteran)
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(troopCount))
 	buf = binary.LittleEndian.AppendUint16(buf, uint16(bulletCount))
 	buf = append(buf, uint8(powerUpCount))
 
-	for i := range playerCount {
-		buf = appendPlayer(buf, &f.Players[i])
+	for i := range troopCount {
+		buf = appendTroop(buf, &f.Troops[i])
 	}
 	for _, b := range f.Bullets[:bulletCount] {
 		buf = appendAngle(appendPosition(appendPosition(buf, b.X), b.Y), b.Angle)
@@ -114,48 +109,32 @@ func AppendFrame(buf []byte, f *Frame) []byte {
 	return buf
 }
 
-// DecodeInput reads a client input message.
-func DecodeInput(data []byte) (Input, error) {
-	if len(data) != inputSize {
-		return Input{}, fmt.Errorf("input of %d bytes, want %d", len(data), inputSize)
-	}
-	if data[0] != inputKind {
-		return Input{}, fmt.Errorf("input kind %d, want %d", data[0], inputKind)
+// AppendMinimap appends the minimap of dots to buf, dropping dots over the cap. Dot positions are
+// world units; the encoder turns them into cells.
+func AppendMinimap(buf []byte, dots []Dot) []byte {
+	count := min(len(dots), maxMinimap)
+	buf = append(buf, minimapKind)
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(count))
+	for _, d := range dots[:count] {
+		buf = append(buf, cell(d.X), cell(d.Y), d.Faction)
 	}
 
-	return Input{
-		Fire:      data[1]&ButtonFire != 0,
-		Special:   data[1]&ButtonSpecial != 0,
-		MoveAngle: angleFrom(binary.LittleEndian.Uint16(data[2:])),
-		MovePower: data[4],
-		AimAngle:  angleFrom(binary.LittleEndian.Uint16(data[5:])),
-	}, nil
+	return buf
 }
 
-func appendPlayer(buf []byte, p *Player) []byte {
-	buf = binary.LittleEndian.AppendUint32(buf, p.ID)
-	buf = appendAngle(appendPosition(appendPosition(buf, p.X), p.Y), p.Angle)
-	buf = append(buf, p.HP, p.Flags)
-	if p.Flags&FlagHuman == 0 {
-		return buf
+func cell(v float64) uint8 {
+	if math.IsNaN(v) {
+		return 0
 	}
 
-	name := CutName(p.Name)
-
-	return append(append(buf, uint8(min(len(name), MaxNameBytes))), name...)
+	return uint8(min(math.Floor(max(v, 0)/minimapCell), math.MaxUint8))
 }
 
-// CutName shortens name to MaxNameBytes without splitting a character.
-func CutName(name string) string {
-	if len(name) <= MaxNameBytes {
-		return name
-	}
-	end := MaxNameBytes
-	for end > 0 && !utf8.RuneStart(name[end]) {
-		end--
-	}
+func appendTroop(buf []byte, t *Troop) []byte {
+	buf = binary.LittleEndian.AppendUint32(buf, t.ID)
+	buf = appendAngle(appendPosition(appendPosition(buf, t.X), t.Y), t.Angle)
 
-	return name[:end]
+	return append(buf, t.HP, t.Flags, t.Adjective, t.Noun)
 }
 
 func appendPosition(buf []byte, v float64) []byte {
@@ -203,24 +182,11 @@ func (r *reader) u32() uint32 { return binary.LittleEndian.Uint32(r.take(4)) }
 func (r *reader) position() float64 { return float64(r.u16()) / fixedScale }
 func (r *reader) angle() float64    { return angleFrom(r.u16()) }
 
-func (r *reader) player() Player {
-	p := Player{ID: r.u32(), X: r.position(), Y: r.position(), Angle: r.angle(), HP: r.u8(), Flags: r.u8()}
-	if p.Flags&FlagHuman == 0 {
-		return p
+func (r *reader) troop() Troop {
+	return Troop{
+		ID: r.u32(), X: r.position(), Y: r.position(), Angle: r.angle(),
+		HP: r.u8(), Flags: r.u8(), Adjective: r.u8(), Noun: r.u8(),
 	}
-
-	length := int(r.u8())
-	if length > MaxNameBytes {
-		r.fail(fmt.Errorf("name of %d bytes is over the %d byte limit", length, MaxNameBytes))
-		return p
-	}
-	name := r.take(length)
-	if !utf8.Valid(name) {
-		r.fail(errors.New("name is not UTF-8"))
-	}
-	p.Name = string(name)
-
-	return p
 }
 
 func (r *reader) fail(err error) {

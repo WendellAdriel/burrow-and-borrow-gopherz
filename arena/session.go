@@ -185,29 +185,19 @@ func (a *Arena) read(ctx context.Context, conn *websocket.Conn, s *session) erro
 	}
 }
 
-// textMessage decodes the peer's scores or meter into the change it makes, or nil for anything else.
+// textMessage decodes the peer's stats into the change it makes, or nil for anything else. Stats for
+// another battle than ours are stale and ignored.
 func (a *Arena) textMessage(data []byte) func() {
-	var header struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(data, &header) != nil {
+	var stats LinkStats
+	if json.Unmarshal(data, &stats) != nil || stats.Type != "stats" {
 		return nil
 	}
 
-	switch header.Type {
-	case "scores":
-		var scores LinkScores
-		if json.Unmarshal(data, &scores) == nil {
-			return func() { a.peer.scores = scores.Players }
-		}
-	case "meter":
-		var meter LinkMeter
-		if json.Unmarshal(data, &meter) == nil {
-			return func() { a.peer.meter = &meter.Meter }
+	return func() {
+		if stats.Battle == a.battle.id {
+			a.peer.stats = &stats
 		}
 	}
-
-	return nil
 }
 
 // dialer remembers when the next dial may start, so a down peer is retried with backoff.

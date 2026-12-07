@@ -1,26 +1,25 @@
-// Package arena runs the Gopherz side of the Burrow & Borrow arena: this server simulates every
-// Gopher, human or bot, while a tick steps the world 20 times a second.
+// Package arena runs the Gopherz side of Burrow & Borrow's Total War: this server simulates every
+// Gopher troop, each a goroutine, while a tick steps the battlefield 20 times a second.
 package arena
 
 import (
 	"errors"
 	"math"
 	"math/rand/v2"
+	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
 )
 
-// Game rules for v1, shared with the Crustaceanz server.
+// War rules, shared with the Crustaceanz server.
 const (
 	TickRate = 20
 
-	playerRadius    = 20.0
-	playerSpeed     = 260.0
+	troopRadius     = 20.0
+	troopSpeed      = 260.0
 	maxHP           = 100
-	respawnDelay    = 3.0
 	spawnProtection = 2.0
 
 	bulletSpeed   = 900.0
@@ -28,9 +27,6 @@ const (
 	bulletDamage  = 20
 	fireInterval  = 0.25
 	rapidInterval = 0.125
-
-	hitPoints  = 1
-	killPoints = 10
 
 	specialCooldown = 15.0
 	burstBullets    = 12
@@ -47,45 +43,48 @@ const (
 	maxStep = 1.0 / TickRate
 )
 
-// ErrFull is returned by Join when the arena already holds its maximum number of humans.
-var ErrFull = errors.New("arena: full")
+// ErrFull is returned by Reinforce when Gopherz already has its maximum of troops alive.
+var ErrFull = errors.New("arena: the side is full")
 
-// ErrNoName is returned by Join when nothing usable is left of the name: it is blank or offensive.
-var ErrNoName = errors.New("arena: no name")
-
-// Config sizes the arena.
+// Config sizes the war.
 type Config struct {
-	// BotsPerSide is the headcount bots keep Gopherz at. Humans on either side push it higher.
-	BotsPerSide int
-	// MaxPlayers caps the humans connected at once.
-	MaxPlayers int
-	// MaxPerAddress caps the sockets one IP address may hold at once.
+	// BaseTroops is how many troops Gopherz always keeps alive.
+	BaseTroops int
+	// MaxTroops caps the troops alive at once; viewers add reinforcements up to it.
+	MaxTroops int
+	// MaxPerAddress caps the viewer sockets one IP address may hold at once.
 	MaxPerAddress int
-	// Record, when set, gets every named human's session score on both factions once a second,
-	// for the hall of fame.
-	Record func(Leader)
+	// MaxViewers caps the viewer sockets open at once.
+	MaxViewers int
+	// Now is the wall clock that decides the hourly battles; nil means time.Now.
+	Now func() time.Time
 }
 
-// Arena is the Gopherz world. Step moves it forward; player and bot goroutines read it between steps.
+// Arena is the Gopherz battlefield. Step moves it forward; troop and viewer goroutines read it
+// between steps.
 type Arena struct {
-	config  Config
-	world   Map
-	started time.Time
+	config Config
+	world  Map
+	// process names this run of the server, so the peer can tell a restart.
+	process string
 
-	mu         sync.RWMutex
-	now        float64
-	tick       uint32
-	steppedAt  time.Time
-	players    map[uint32]*Fighter
+	mu        sync.RWMutex
+	now       float64
+	tick      uint32
+	steppedAt time.Time
+	troops    map[uint32]*Fighter
+	// targets is the grid of living Gophers, rebuilt every step and kept to reuse its slices.
+	targets    [][]*Fighter
 	bullets    []bullet
 	powerUps   []powerUp
 	nextID     uint32
 	nextBullet uint32
+	battle     battle
+	viewers    map[*viewer]struct{}
 
 	peer   peer
 	dialer dialer
 
-	humans  atomic.Int32
 	meter   meter
 	sockets sockets
 }
@@ -106,21 +105,26 @@ type powerUp struct {
 	respawnAt float64
 }
 
-// New creates the arena from the shared map. Bots arrive on the first step.
+// New creates the battlefield from the shared map. Troops arrive on the first step.
 func New(config Config) *Arena {
 	world, err := LoadMap()
 	if err != nil {
 		panic("arena: protocol/map.json is invalid: " + err.Error())
 	}
+	if config.Now == nil {
+		config.Now = time.Now
+	}
 
 	a := &Arena{
 		config:  config,
 		world:   world,
-		started: time.Now(),
-		players: make(map[uint32]*Fighter),
+		troops:  make(map[uint32]*Fighter),
+		viewers: make(map[*viewer]struct{}),
 		sockets: sockets{byAddress: make(map[string]int)},
 	}
-	a.meter.measuredAt, a.meter.cpuTime = a.started, processCPUTime()
+	a.meter.measuredAt, a.meter.cpuTime = time.Now(), processCPUTime()
+	a.process = strconv.FormatUint(rand.Uint64(), 16)
+	a.battle = newBattle(a.hour())
 
 	for _, spot := range world.PowerUps {
 		p := powerUp{id: spot.ID, kind: powerUpKind(spot.Kind), x: spot.X, y: spot.Y, waiting: spot.ID%2 == 0}
@@ -135,39 +139,7 @@ func New(config Config) *Arena {
 	return a
 }
 
-// Join adds a human Gopher at the faction's spawn zone.
-func (a *Arena) Join(name string) (*Fighter, error) {
-	name = CleanName(name)
-	if name == "" {
-		return nil, ErrNoName
-	}
-	if int(a.humans.Add(1)) > a.config.MaxPlayers {
-		a.humans.Add(-1)
-
-		return nil, ErrFull
-	}
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	p := a.add(name, false)
-
-	return p, nil
-}
-
-// Leave removes a human Gopher.
-func (a *Arena) Leave(p *Fighter) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	if _, ok := a.players[p.ID]; !ok {
-		return
-	}
-	a.remove(p)
-	a.humans.Add(-1)
-}
-
-// Close stops every bot goroutine, every player's stream, and the link.
+// Close stops every troop goroutine and the link.
 func (a *Arena) Close() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -175,16 +147,13 @@ func (a *Arena) Close() {
 	if a.peer.session != nil {
 		a.peer.session.close()
 	}
-	for _, p := range a.players {
-		if !p.Bot {
-			a.humans.Add(-1)
-		}
+	for _, p := range a.troops {
 		a.remove(p)
 	}
 }
 
-// Step moves the world forward by the time since the previous step, then wakes every
-// player's and bot's goroutine.
+// Step moves the battlefield forward by the time since the previous step, then wakes every troop's
+// goroutine, and every other step every viewer's.
 func (a *Arena) Step() {
 	started := time.Now()
 
@@ -194,16 +163,41 @@ func (a *Arena) Step() {
 		dt = started.Sub(a.steppedAt).Seconds()
 	}
 	a.steppedAt = started
+	if hour := a.hour(); hour != a.battle.id {
+		a.endBattle(hour)
+	}
 	a.advance(dt)
 	if a.linked() {
 		a.peer.session.send(websocket.MessageBinary, a.tickMessage())
 	}
-	for _, p := range a.players {
+	for _, p := range a.troops {
 		p.wakeUp()
+	}
+	if a.tick%(TickRate/frameRate) == 0 {
+		for v := range a.viewers {
+			v.wakeUp()
+		}
 	}
 	a.mu.Unlock()
 
 	a.meter.step(time.Since(started))
+}
+
+// Reinforce adds a viewer's troop to Gopherz, unless the side is at its cap.
+func (a *Arena) Reinforce() (Troop, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.alive() >= a.config.MaxTroops {
+		return Troop{}, ErrFull
+	}
+
+	return a.add(true).record(a.now), nil
+}
+
+// hour is the battle that should be running now: the start of the current UTC hour.
+func (a *Arena) hour() int64 {
+	return a.config.Now().UTC().Truncate(time.Hour).Unix()
 }
 
 // advance runs one step of the simulation. The caller holds the write lock.
@@ -211,10 +205,16 @@ func (a *Arena) advance(dt float64) {
 	dt = min(dt, maxStep)
 	a.tick++
 	a.now += dt
+	a.bury()
 	a.populate()
 	a.expireClaims()
+	for id, until := range a.battle.bursts {
+		if a.reached(until) {
+			delete(a.battle.bursts, id)
+		}
+	}
 
-	for _, p := range a.players {
+	for _, p := range a.troops {
 		a.update(p, dt)
 	}
 	a.moveBullets(dt)
@@ -228,37 +228,32 @@ func (a *Arena) advance(dt float64) {
 	}
 }
 
-// update respawns, moves, and arms one Gopher.
+// update moves and arms one living troop.
 func (a *Arena) update(p *Fighter, dt float64) {
 	if !p.alive {
-		if a.reached(p.respawnAt) {
-			a.respawn(p)
-		}
-
 		return
 	}
 
 	input := p.Input()
 	if input.MovePower > 0 {
-		speed := playerSpeed * float64(input.MovePower) / 255
+		speed := troopSpeed * float64(input.MovePower) / 255
 		if active(a.now, p.speedUntil) {
 			speed *= speedBoost
 		}
-		p.x, p.y = a.world.push(p.x+math.Cos(input.MoveAngle)*speed*dt, p.y+math.Sin(input.MoveAngle)*speed*dt, playerRadius)
+		p.x, p.y = a.world.push(p.x+math.Cos(input.MoveAngle)*speed*dt, p.y+math.Sin(input.MoveAngle)*speed*dt, troopRadius)
 	}
 	p.angle = input.AimAngle
 
-	if !p.Bot {
-		a.pickUp(p)
-		a.claim(p)
-	}
+	a.pickUp(p)
+	a.claim(p)
 	a.fire(p, input.Fire)
 	if input.Special && a.reached(p.specialReadyAt) {
 		p.specialReadyAt = a.now + specialCooldown
-		a.emit(Event{Type: EventSpecial, PlayerID: p.ID})
+		a.battle.totals.Specials++
+		a.emit(Event{Type: EventSpecial, TroopID: p.ID})
 		for i := range burstBullets {
 			angle := p.angle + float64(i)*2*math.Pi/burstBullets
-			a.spawnBullet(p.ID, p.x+math.Cos(angle)*playerRadius, p.y+math.Sin(angle)*playerRadius, angle)
+			a.spawnBullet(p.ID, p.x+math.Cos(angle)*troopRadius, p.y+math.Sin(angle)*troopRadius, angle, true)
 		}
 	}
 }
@@ -280,23 +275,24 @@ func (a *Arena) fire(p *Fighter, held bool) {
 		base = a.now
 	}
 	p.nextFireAt = base + interval
-	a.spawnBullet(p.ID, p.x+math.Cos(p.angle)*playerRadius, p.y+math.Sin(p.angle)*playerRadius, p.angle)
+	a.spawnBullet(p.ID, p.x+math.Cos(p.angle)*troopRadius, p.y+math.Sin(p.angle)*troopRadius, p.angle, false)
 }
 
 func (a *Arena) pickUp(p *Fighter) {
 	for i := range a.powerUps {
 		spot := &a.powerUps[i]
-		if !spot.waiting || math.Hypot(p.x-spot.x, p.y-spot.y) > playerRadius+powerUpRadius {
+		if !spot.waiting || math.Hypot(p.x-spot.x, p.y-spot.y) > troopRadius+powerUpRadius {
 			continue
 		}
 		spot.waiting = false
 		spot.respawnAt = a.now + powerUpRespawn
 		a.apply(p, spot.kind)
-		a.emit(Event{Type: EventPickup, PowerUpID: spot.id, PlayerID: p.ID})
+		a.emit(Event{Type: EventPickup, PowerUpID: spot.id, TroopID: p.ID})
 	}
 }
 
 func (a *Arena) apply(p *Fighter, kind uint8) {
+	a.battle.totals.PowerUps++
 	if kind == powerUpSpeed {
 		p.speedUntil = a.now + powerUpEffect
 	} else {
@@ -304,27 +300,29 @@ func (a *Arena) apply(p *Fighter, kind uint8) {
 	}
 }
 
-// spawnBullet adds a bullet; its faction comes from the shooter's ID. A Gopher's bullet goes to the
-// peer too, which decides its hits on Crustaceanz. The caller holds the write lock.
-func (a *Arena) spawnBullet(shooter uint32, x, y, angle float64) {
+// spawnBullet fires one of our troops' bullets and sends it to the peer, which decides its hits on
+// Crustaceanz. The caller holds the write lock.
+func (a *Arena) spawnBullet(shooter uint32, x, y, angle float64, burst bool) {
 	a.nextBullet++
-	b := bullet{id: a.nextBullet | shooter&CrustaceanBit, shooter: shooter, faction: factionOf(shooter), x: x, y: y, angle: angle}
-	a.bullets = append(a.bullets, b)
-	if b.faction == factionOf(0) {
-		a.emit(Event{Type: EventBullet, BulletID: b.id, ShooterID: shooter, X: x, Y: y, Angle: angle})
+	a.bullets = append(a.bullets, bullet{id: a.nextBullet, shooter: shooter, x: x, y: y, angle: angle})
+	a.battle.totals.Shots++
+	if burst {
+		a.battle.bursts[a.nextBullet] = a.now + burstMemory
 	}
+	a.emit(Event{Type: EventBullet, BulletID: a.nextBullet, ShooterID: shooter, X: x, Y: y, Angle: angle})
 }
 
 // moveBullets flies every bullet one step. A bullet stops at the first obstacle, at the arena's
 // edge, or at its range, and this server decides hits on its own Gophers only.
 func (a *Arena) moveBullets(dt float64) {
+	targets := a.grid()
 	kept := a.bullets[:0]
 	for _, b := range a.bullets {
 		step := min(bulletSpeed*dt, bulletRange-b.traveled)
 		dx, dy := math.Cos(b.angle)*step, math.Sin(b.angle)*step
 		stop := a.world.trace(b.x, b.y, dx, dy)
 
-		if victim := a.target(b, dx, dy, stop); victim != nil {
+		if victim := a.target(targets, b, dx, dy, stop); victim != nil {
 			a.hit(b, victim)
 			continue
 		}
@@ -341,25 +339,7 @@ func (a *Arena) moveBullets(dt float64) {
 	a.bullets = kept
 }
 
-// target finds the first Gopher the bullet's path touches before stop. Only Crustacean bullets hit
-// here: the Crustaceanz server decides hits on its own players. Shielded and protected Gophers let
-// bullets pass.
-func (a *Arena) target(b bullet, dx, dy, stop float64) *Fighter {
-	var victim *Fighter
-	stop = min(stop, 1)
-	for _, p := range a.players {
-		if !p.alive || factionOf(p.ID) == b.faction || p.flags(a.now)&(FlagShield|FlagProtected) != 0 {
-			continue
-		}
-		if t := segmentCircle(b.x, b.y, dx, dy, p.x, p.y, playerRadius); t <= stop {
-			victim, stop = p, t
-		}
-	}
-
-	return victim
-}
-
-// hit damages one of our Gophers and tells the shooter's server, which awards the points.
+// hit damages one of our Gophers and tells the shooter's server, which counts the hit and the kill.
 func (a *Arena) hit(b bullet, victim *Fighter) {
 	victim.hp = max(victim.hp-bulletDamage, 0)
 	a.emit(Event{Type: EventHit, BulletID: b.id, ShooterID: b.shooter, VictimID: victim.ID})
@@ -368,15 +348,8 @@ func (a *Arena) hit(b bullet, victim *Fighter) {
 	}
 
 	victim.alive = false
-	victim.respawnAt = a.now + respawnDelay
-	victim.killer, victim.killerFaction = a.nameOf(b.shooter), factionName(b.faction)
-	a.emit(Event{Type: EventKill, ShooterID: b.shooter, VictimID: victim.ID})
-}
-
-func (a *Arena) award(shooter uint32, points uint32) {
-	if p, ok := a.players[shooter]; ok {
-		p.score += points
-	}
+	a.died(victim)
+	a.emit(Event{Type: EventKill, BulletID: b.id, ShooterID: b.shooter, VictimID: victim.ID})
 }
 
 // reached reports whether the world clock has passed a deadline.
@@ -388,30 +361,27 @@ func active(now, until float64) bool {
 	return now < until-timeSlack
 }
 
-// populate keeps Gopherz at max(BotsPerSide, humans on either side): bots join while humans are few,
-// leave as humans arrive, and match a crowded other side.
-func (a *Arena) populate() {
-	bots, humans := a.count(true), a.count(false)
-	want := max(a.config.BotsPerSide, humans, a.remoteHumans()) - humans
-
-	for ; bots < want; bots++ {
-		go a.runBot(a.add("", true))
-	}
-	for _, p := range a.players {
-		if bots <= want {
-			break
-		}
-		if p.Bot {
+// bury removes the troops that died in the previous step; the link tick listed them dead once.
+func (a *Arena) bury() {
+	for _, p := range a.troops {
+		if !p.alive {
 			a.remove(p)
-			bots--
 		}
 	}
 }
 
-func (a *Arena) count(bots bool) int {
+// populate tops Gopherz up to its base troops. The dead never come back, but new troops replace
+// them while the side is short.
+func (a *Arena) populate() {
+	for alive := a.alive(); alive < a.config.BaseTroops; alive++ {
+		a.add(false)
+	}
+}
+
+func (a *Arena) alive() int {
 	n := 0
-	for _, p := range a.players {
-		if p.Bot == bots {
+	for _, p := range a.troops {
+		if p.alive {
 			n++
 		}
 	}
@@ -419,53 +389,49 @@ func (a *Arena) count(bots bool) int {
 	return n
 }
 
-func (a *Arena) add(name string, bot bool) *Fighter {
+// add puts a new troop in the Gopherz spawn zone with spawn protection and starts its goroutine.
+func (a *Arena) add(reinforcement bool) *Fighter {
 	a.nextID++
-	p := newFighter(a.nextID, name, bot)
-	a.players[p.ID] = p
-	a.respawn(p)
+	p := newFighter(a.nextID, reinforcement)
+	zone := a.world.Spawns[string(FactionGopherz)]
+	p.x = zone.X + troopRadius + rand.Float64()*(zone.W-2*troopRadius)
+	p.y = zone.Y + troopRadius + rand.Float64()*(zone.H-2*troopRadius)
+	p.hp, p.alive, p.bornAt = maxHP, true, a.now
+	p.protectedUntil, p.nextFireAt = a.now+spawnProtection, a.now
+	a.troops[p.ID] = p
+	a.battle.fielded(p)
+	a.battle.totals.PeakAlive = max(a.battle.totals.PeakAlive, a.alive())
+	go a.runBot(p)
 
 	return p
 }
 
 func (a *Arena) remove(p *Fighter) {
 	p.alive = false
-	delete(a.players, p.ID)
+	delete(a.troops, p.ID)
 	close(p.done)
 }
 
-// respawn puts a Gopher back in the spawn zone with full health and spawn protection.
-func (a *Arena) respawn(p *Fighter) {
-	zone := a.world.Spawns[string(FactionGopherz)]
-	p.x = zone.X + playerRadius + rand.Float64()*(zone.W-2*playerRadius)
-	p.y = zone.Y + playerRadius + rand.Float64()*(zone.H-2*playerRadius)
-	p.hp = maxHP
-	p.alive = true
-	p.protectedUntil = a.now + spawnProtection
-	// A trigger held through death must not replay the shots missed while dead.
-	p.wasFiring, p.nextFireAt = false, a.now
-}
-
-// nameOf names a shooter for death notices. The caller holds a lock.
-func (a *Arena) nameOf(id uint32) string {
-	if p, ok := a.players[id]; ok && !p.Bot {
-		return p.Name
+// endBattle closes the running battle, tells the peer its final totals, and starts the next one
+// with fresh troops. The caller holds the write lock.
+func (a *Arena) endBattle(next int64) {
+	if a.linked() {
+		for _, p := range a.troops {
+			if p.alive {
+				a.checkVeteran(p)
+			}
+		}
+		a.peer.session.send(websocket.MessageText, mustJSON(a.linkStats(true)))
 	}
-	if p, ok := a.peer.players[id]; ok && p.Flags&FlagHuman != 0 {
-		return p.Name
+	for _, p := range a.troops {
+		a.remove(p)
 	}
-
-	return BotName(id)
+	clear(a.bullets)
+	a.bullets = a.bullets[:0]
+	a.battle = newBattle(next)
+	a.peer.stats = nil
 }
 
 func factionOf(id uint32) uint8 {
 	return uint8(id >> 31)
-}
-
-func factionName(faction uint8) Faction {
-	if faction == 1 {
-		return FactionCrustaceanz
-	}
-
-	return FactionGopherz
 }

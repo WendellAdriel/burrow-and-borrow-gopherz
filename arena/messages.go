@@ -10,51 +10,20 @@ const (
 	FactionCrustaceanz Faction = "crustaceanz"
 )
 
-// Join is the first message a client sends.
-type Join struct {
-	Type string `json:"type"`
-	Name string `json:"name"`
+// View is the part of the map a viewer sees, sent whenever their camera moves.
+type View struct {
+	Type string  `json:"type"`
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+	W    float64 `json:"w"`
+	H    float64 `json:"h"`
 }
 
-// Ping and Pong time the client's round trip. Ping is sent by the client, and Pong answers it right
-// after the next frame, so the round trip includes the wait for the step.
-type Ping struct {
-	Type string `json:"type"`
-}
-
-var pongMessage = []byte(`{"type":"pong"}`)
-
+// Welcome is the first message a viewer gets.
 type Welcome struct {
 	Type     string  `json:"type"`
 	Protocol int     `json:"protocol"`
-	ID       uint32  `json:"id"`
-	Faction  Faction `json:"faction"`
-	Name     string  `json:"name"`
-}
-
-type Death struct {
-	Type          string  `json:"type"`
-	Killer        string  `json:"killer"`
-	KillerFaction Faction `json:"killerFaction"`
-}
-
-type FactionScore struct {
-	Score   uint32 `json:"score"`
-	Players int    `json:"players"`
-	Humans  int    `json:"humans"`
-}
-
-type Leader struct {
-	Name    string  `json:"name"`
-	Faction Faction `json:"faction"`
-	Score   uint32  `json:"score"`
-	Bot     bool    `json:"bot"`
-}
-
-type Scores struct {
-	Type     string                   `json:"type"`
-	Factions map[Faction]FactionScore `json:"factions"`
-	Top      []Leader                 `json:"top"`
+	Server   Faction `json:"server"`
 }
 
 // Meter is one server's live numbers. Tasks counts goroutines here and Tokio tasks on Crustaceanz.
@@ -65,15 +34,84 @@ type Meter struct {
 	StepMicros     float64 `json:"stepMicros"`
 	Tasks          int     `json:"tasks"`
 	BytesPerSecond uint64  `json:"bytesPerSecond"`
-	Players        int     `json:"players"`
+	Troops         int     `json:"troops"`
+	Viewers        int     `json:"viewers"`
 }
 
-// MeterMessage tells clients both meters. The peer's meter and the RTT are left out while the link is down.
-type MeterMessage struct {
-	Type          string   `json:"type"`
-	Gopherz       *Meter   `json:"gopherz,omitempty"`
-	Crustaceanz   *Meter   `json:"crustaceanz,omitempty"`
-	LinkRTTMillis *float64 `json:"linkRttMillis,omitempty"`
+// Totals are one faction's numbers in a battle.
+type Totals struct {
+	Alive                  int     `json:"alive"`
+	PeakAlive              int     `json:"peakAlive"`
+	Fielded                int     `json:"fielded"`
+	Reinforcements         int     `json:"reinforcements"`
+	Kills                  int     `json:"kills"`
+	Deaths                 int     `json:"deaths"`
+	Shots                  int     `json:"shots"`
+	Hits                   int     `json:"hits"`
+	Specials               int     `json:"specials"`
+	SpecialEffect          int     `json:"specialEffect"`
+	PowerUps               int     `json:"powerUps"`
+	AverageLifespanSeconds float64 `json:"averageLifespanSeconds"`
+}
+
+// Runtime is one server's meter over a battle: peaks and averages.
+type Runtime struct {
+	Runtime           string  `json:"runtime"`
+	PeakRSSBytes      uint64  `json:"peakRssBytes"`
+	AverageCPUPercent float64 `json:"averageCpuPercent"`
+	PeakCPUPercent    float64 `json:"peakCpuPercent"`
+	AverageStepMicros float64 `json:"averageStepMicros"`
+	PeakStepMicros    float64 `json:"peakStepMicros"`
+	PeakTasks         int     `json:"peakTasks"`
+	PeakTroops        int     `json:"peakTroops"`
+}
+
+// Ace is the troop with the most kills; At is the second of the battle it reached them.
+type Ace struct {
+	ID      uint32  `json:"id"`
+	Tag     string  `json:"tag"`
+	Faction Faction `json:"faction"`
+	Kills   int     `json:"kills"`
+	At      float64 `json:"at"`
+}
+
+// Veteran is the troop that stayed alive the longest.
+type Veteran struct {
+	ID      uint32  `json:"id"`
+	Tag     string  `json:"tag"`
+	Faction Faction `json:"faction"`
+	Seconds float64 `json:"seconds"`
+}
+
+// Lead is the widest gap in kills and who held it.
+type Lead struct {
+	Faction Faction `json:"faction"`
+	Kills   int     `json:"kills"`
+}
+
+// Battle is the battle so far, sent to viewers, served by GET /stats, and saved when it ends. The
+// peer's meter and the RTT are left out while the link is down.
+type Battle struct {
+	ID                   int64               `json:"id"`
+	StartedAt            string              `json:"startedAt"`
+	EndsAt               string              `json:"endsAt"`
+	LinkUp               bool                `json:"linkUp"`
+	LinkRTTMillis        *float64            `json:"linkRttMillis,omitempty"`
+	AverageLinkRTTMillis float64             `json:"averageLinkRttMillis"`
+	Viewers              int                 `json:"viewers"`
+	LeadChanges          int                 `json:"leadChanges"`
+	BiggestLead          *Lead               `json:"biggestLead"`
+	Factions             map[Faction]Totals  `json:"factions"`
+	Ace                  *Ace                `json:"ace"`
+	Veteran              *Veteran            `json:"veteran"`
+	Runtime              map[Faction]Runtime `json:"runtime"`
+	Meters               map[Faction]Meter   `json:"meters"`
+}
+
+// BattleMessage is the battle as a viewer gets it, once a second.
+type BattleMessage struct {
+	Type string `json:"type"`
+	Battle
 }
 
 // Hello opens the link in both directions.
@@ -83,37 +121,24 @@ type Hello struct {
 	Faction  Faction `json:"faction"`
 }
 
-type LinkScore struct {
-	ID    uint32 `json:"id"`
-	Name  string `json:"name"`
-	Score uint32 `json:"score"`
-	Bot   bool   `json:"bot"`
+// LeadCount is the lead as Gopherz counts it for both sides.
+type LeadCount struct {
+	Changes int   `json:"changes"`
+	Biggest *Lead `json:"biggest"`
 }
 
-type LinkScores struct {
-	Type    string      `json:"type"`
-	Players []LinkScore `json:"players"`
-}
-
-type LinkMeter struct {
-	Type  string `json:"type"`
-	Meter Meter  `json:"meter"`
-}
-
-// ref returns m, or nil for a missing meter, which JSON then leaves out.
-func (m Meter) ref() *Meter {
-	if m.Runtime == "" {
-		return nil
-	}
-
-	return &m
-}
-
-// Stats is the shared arena at a glance, served by GET /stats. The peer's meter and the RTT are left
-// out while the link is down.
-type Stats struct {
-	LinkUp        bool                     `json:"linkUp"`
-	LinkRTTMillis *float64                 `json:"linkRttMillis,omitempty"`
-	Factions      map[Faction]FactionScore `json:"factions"`
-	Meters        map[Faction]Meter        `json:"meters"`
+// LinkStats is one faction's battle so far, sent over the link once a second and once more, Final,
+// when the battle ends.
+type LinkStats struct {
+	Type    string     `json:"type"`
+	Battle  int64      `json:"battle"`
+	Process string     `json:"process"`
+	Final   bool       `json:"final"`
+	Totals  Totals     `json:"totals"`
+	Ace     *Ace       `json:"ace"`
+	Veteran *Veteran   `json:"veteran"`
+	Viewers int        `json:"viewers"`
+	Meter   Meter      `json:"meter"`
+	Runtime Runtime    `json:"runtime"`
+	Lead    *LeadCount `json:"lead,omitempty"`
 }

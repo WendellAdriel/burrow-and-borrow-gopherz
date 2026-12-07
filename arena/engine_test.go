@@ -1,36 +1,59 @@
 package arena
 
 import (
-	"cmp"
+	"encoding/json"
 	"errors"
 	"math"
-	"slices"
 	"testing"
 	"time"
 )
 
-// Expected numbers come from the v1 rules: radius 20, speed 260/s, bullets 900/s for 900 units,
-// 20 damage, a shot every 250 ms (125 ms with Rapid Fire), and a 15 s special cooldown.
+// Expected numbers come from the war rules: radius 20, speed 260/s, bullets 900/s for 900 units,
+// 20 damage, a shot every 250 ms (125 ms with Rapid Fire), a 15 s special cooldown, and no
+// respawns. Spots come from protocol/map.json: the lane along y 200 from x 500 to 1600 is clear,
+// and the log at x 1802, y 3857 has open ground to its left.
 
 const enemy = CrustaceanBit | 7
 
-func newArena(t *testing.T, bots int) *Arena {
+var (
+	lane = [2]float64{500, 200}
+	// wallStart is 160 units left of the log at x 1802; a troop against it stops at x 1782.
+	wallStart = [2]float64{1642, 3887}
+	// open has no obstacle or edge within 190 units, room for a Goroutine Burst.
+	open = [2]float64{250, 300}
+)
+
+// clock is a wall clock tests move by hand.
+type clock struct{ now time.Time }
+
+func (c *clock) Now() time.Time { return c.now }
+
+func newArena(t *testing.T, base int) *Arena {
 	t.Helper()
-	a := New(Config{BotsPerSide: bots, MaxPlayers: 10, MaxPerAddress: 5})
-	t.Cleanup(a.Close)
+	a, _ := newArenaAt(t, base, time.Date(2026, 12, 7, 16, 30, 0, 0, time.UTC))
 
 	return a
 }
 
-func join(t *testing.T, a *Arena, x, y float64) *Fighter {
+func newArenaAt(t *testing.T, base int, at time.Time) (*Arena, *clock) {
 	t.Helper()
-	p, err := a.Join("Ada")
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := &clock{now: at}
+	a := New(Config{BaseTroops: base, MaxTroops: 5, MaxPerAddress: 5, MaxViewers: 10, Now: c.Now})
+	t.Cleanup(a.Close)
+
+	return a, c
+}
+
+// place adds a Gopher with no goroutine, so only the test sets its input.
+func place(t *testing.T, a *Arena, x, y float64) *Fighter {
+	t.Helper()
 	a.mu.Lock()
-	p.x, p.y = x, y
-	a.mu.Unlock()
+	defer a.mu.Unlock()
+	a.nextID++
+	p := newFighter(a.nextID, false)
+	p.x, p.y, p.hp, p.alive, p.bornAt, p.nextFireAt = x, y, maxHP, true, a.now, a.now
+	a.troops[p.ID] = p
+	a.battle.fielded(p)
 
 	return p
 }
@@ -44,60 +67,83 @@ func run(a *Arena, seconds float64) {
 	}
 }
 
+// shoot fires a Crustacean bullet at the troop from 100 units to its right.
+func shoot(a *Arena, p *Fighter) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.nextBullet++
+	a.bullets = append(a.bullets, bullet{id: CrustaceanBit | a.nextBullet, shooter: enemy, faction: 1, x: p.x + 100, y: p.y, angle: math.Pi})
+}
+
 func near(got, want float64) bool { return math.Abs(got-want) < 1e-6 }
 
-func TestPlayersWalkAtTheirSpeedAndStopAtWallsAndEdges(t *testing.T) {
+func TestTroopsWalkAtTheirSpeedAndStopAtWallsAndEdges(t *testing.T) {
 	a := newArena(t, 0)
-	walker := join(t, a, 1100, 1250)
-	edge := join(t, a, 100, 1000)
-	wall := join(t, a, 500, 500)
+	walker := place(t, a, lane[0], lane[1])
+	edge := place(t, a, 100, 200)
+	wall := place(t, a, wallStart[0], wallStart[1])
 	walker.SetInput(Input{MovePower: 255})
 	edge.SetInput(Input{MoveAngle: math.Pi, MovePower: 255})
 	wall.SetInput(Input{MovePower: 255})
 
 	run(a, 1)
 
-	if !near(walker.x, 1360) || !near(walker.y, 1250) {
-		t.Fatalf("walker at (%v, %v), want (1360, 1250)", walker.x, walker.y)
+	if !near(walker.x, 760) || !near(walker.y, 200) {
+		t.Fatalf("walker at (%v, %v), want (760, 200)", walker.x, walker.y)
 	}
 	if !near(edge.x, 20) {
 		t.Fatalf("edge walker at x %v, want 20", edge.x)
 	}
-	if !near(wall.x, 580) {
-		t.Fatalf("wall walker at x %v, want 580 against the wall at 600", wall.x)
+	if !near(wall.x, 1782) {
+		t.Fatalf("wall walker at x %v, want 1782 against the log at 1802", wall.x)
 	}
 }
 
-func TestSpeedMakesPlayersFortyPercentFaster(t *testing.T) {
+func TestSpeedMakesTroopsFortyPercentFaster(t *testing.T) {
 	a := newArena(t, 0)
-	p := join(t, a, 1100, 1250)
+	p := place(t, a, lane[0], lane[1])
 	p.speedUntil = 100
 	p.SetInput(Input{MovePower: 255})
 
 	run(a, 1)
 
-	if !near(p.x, 1100+364) {
-		t.Fatalf("x %v, want 1464", p.x)
+	if !near(p.x, 500+364) {
+		t.Fatalf("x %v, want 864", p.x)
+	}
+}
+
+func TestALongStepCannotCarryATroopThroughAWall(t *testing.T) {
+	a := newArena(t, 0)
+	p := place(t, a, 1780, wallStart[1])
+	p.speedUntil = 100
+	p.SetInput(Input{MovePower: 255})
+
+	a.mu.Lock()
+	a.advance(0.25)
+	a.mu.Unlock()
+
+	if p.x > 1782 {
+		t.Fatalf("x %v, want the troop held at 1782 by the log at 1802", p.x)
 	}
 }
 
 func TestBulletsStopAtObstaclesAndExpireAtTheirRange(t *testing.T) {
 	a := newArena(t, 0)
-	walled := join(t, a, 500, 500)
-	open := join(t, a, 1100, 850)
+	walled := place(t, a, 1722, wallStart[1])
+	inLane := place(t, a, lane[0], lane[1])
 	walled.SetInput(Input{Fire: true})
-	open.SetInput(Input{Fire: true})
+	inLane.SetInput(Input{Fire: true})
 	run(a, 0.05)
 	walled.SetInput(Input{})
-	open.SetInput(Input{})
+	inLane.SetInput(Input{})
 
 	if len(a.bullets) != 2 {
 		t.Fatalf("%d bullets after firing, want 2", len(a.bullets))
 	}
 
 	run(a, 0.05)
-	if len(a.bullets) != 1 || a.bullets[0].shooter != open.ID {
-		t.Fatalf("bullets %+v, want only the open lane's after the wall at x 600", a.bullets)
+	if len(a.bullets) != 1 || a.bullets[0].shooter != inLane.ID {
+		t.Fatalf("bullets %+v, want only the open lane's after the log", a.bullets)
 	}
 
 	run(a, 0.85)
@@ -112,9 +158,8 @@ func TestBulletsStopAtObstaclesAndExpireAtTheirRange(t *testing.T) {
 
 func TestAFactionNeverHitsItself(t *testing.T) {
 	a := newArena(t, 0)
-	shooter := join(t, a, 1100, 850)
-	teammate := join(t, a, 1300, 850)
-	teammate.protectedUntil = 0
+	shooter := place(t, a, lane[0], lane[1])
+	teammate := place(t, a, lane[0]+200, lane[1])
 	shooter.SetInput(Input{Fire: true})
 
 	run(a, 0.5)
@@ -124,15 +169,15 @@ func TestAFactionNeverHitsItself(t *testing.T) {
 	}
 }
 
-func TestFireRateIsEnforced(t *testing.T) {
+func TestFireRateIsEnforcedAndShotsCounted(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		rapid bool
-		shots uint32
+		shots int
 	}{{"normal", false, 4}, {"rapid fire", true, 8}} {
 		t.Run(c.name, func(t *testing.T) {
 			a := newArena(t, 0)
-			p := join(t, a, 1100, 850)
+			p := place(t, a, lane[0], lane[1])
 			if c.rapid {
 				p.rapidUntil = 100
 			}
@@ -140,8 +185,8 @@ func TestFireRateIsEnforced(t *testing.T) {
 
 			run(a, 1)
 
-			if a.nextBullet != c.shots {
-				t.Fatalf("%d shots in a second, want %d", a.nextBullet, c.shots)
+			if a.battle.totals.Shots != c.shots {
+				t.Fatalf("%d shots in a second, want %d", a.battle.totals.Shots, c.shots)
 			}
 		})
 	}
@@ -149,35 +194,36 @@ func TestFireRateIsEnforced(t *testing.T) {
 
 func TestGoroutineBurstFiresTwelveBulletsEveryFifteenSeconds(t *testing.T) {
 	a := newArena(t, 0)
-	p := join(t, a, 1500, 1600)
+	p := place(t, a, open[0], open[1])
 	p.SetInput(Input{Special: true})
 
 	run(a, 0.05)
-	if a.nextBullet != burstBullets {
-		t.Fatalf("%d bullets after the special, want %d", a.nextBullet, burstBullets)
+	if a.battle.totals.Shots != burstBullets || a.battle.totals.Specials != 1 {
+		t.Fatalf("%d shots and %d specials, want %d and 1", a.battle.totals.Shots, a.battle.totals.Specials, burstBullets)
 	}
 
 	run(a, 14.95)
-	if a.nextBullet != burstBullets {
-		t.Fatalf("%d bullets before the cooldown ended, want %d", a.nextBullet, burstBullets)
+	if a.battle.totals.Specials != 1 {
+		t.Fatalf("%d specials before the cooldown ended, want 1", a.battle.totals.Specials)
 	}
 
 	run(a, 0.05)
-	if a.nextBullet != 2*burstBullets {
-		t.Fatalf("%d bullets after the cooldown, want %d", a.nextBullet, 2*burstBullets)
+	if a.battle.totals.Shots != 2*burstBullets || a.battle.totals.Specials != 2 {
+		t.Fatalf("%d shots after the cooldown, want %d", a.battle.totals.Shots, 2*burstBullets)
 	}
 }
 
 func TestPowerUpsLastEightSecondsAndComeBackAfterTwenty(t *testing.T) {
 	a := newArena(t, 0)
-	p := join(t, a, 450, 1000)
+	spot := a.powerUps[0]
+	p := place(t, a, spot.x, spot.y)
 
 	run(a, 0.05)
-	if !active(a.now, p.speedUntil) || a.powerUps[0].waiting {
+	if !active(a.now, p.speedUntil) || a.powerUps[0].waiting || a.battle.totals.PowerUps != 1 {
 		t.Fatal("standing on the speed power-up didn't pick it up")
 	}
 	a.mu.Lock()
-	p.x = 300
+	p.x, p.y = lane[0], lane[1]
 	a.mu.Unlock()
 
 	run(a, 7.9)
@@ -199,177 +245,282 @@ func TestPowerUpsLastEightSecondsAndComeBackAfterTwenty(t *testing.T) {
 	}
 }
 
-func TestOnlyEvenPowerUpsBelongToGopherz(t *testing.T) {
+func TestOnlyEvenPowerUpsOnTheGopherHalfBelongToGopherz(t *testing.T) {
 	a := newArena(t, 0)
 
 	for _, spot := range a.powerUps {
-		if spot.id%2 != 0 {
-			t.Fatalf("Gopherz owns power-up %d", spot.id)
+		if spot.id%2 != 0 || spot.x >= a.world.Width/2 {
+			t.Fatalf("Gopherz owns power-up %d at x %v", spot.id, spot.x)
 		}
 	}
-	if len(a.powerUps) != 3 {
-		t.Fatalf("%d power-ups, want 3", len(a.powerUps))
+	if len(a.powerUps) != 12 {
+		t.Fatalf("%d power-ups, want 12", len(a.powerUps))
 	}
 }
 
-func TestEnemyBulletsKillAndPlayersRespawnProtected(t *testing.T) {
+func TestTheDeadNeverComeBack(t *testing.T) {
 	a := newArena(t, 0)
-	p := join(t, a, 1500, 1600)
-	run(a, spawnProtection)
+	p := place(t, a, lane[0], lane[1])
+	link(t, a)
 
+	run(a, 2)
 	for range 5 {
-		a.mu.Lock()
-		a.spawnBullet(enemy, p.x+100, p.y, math.Pi)
-		a.mu.Unlock()
+		shoot(a, p)
 		run(a, 0.15)
 	}
-	if p.alive || p.hp != 0 {
-		t.Fatalf("alive %v with hp %d after five hits, want dead", p.alive, p.hp)
-	}
 
-	run(a, 2.9)
 	if p.alive {
-		t.Fatal("respawned before 3 s")
+		t.Fatal("alive after five hits")
 	}
-	run(a, 0.1)
-	if !p.alive || p.hp != maxHP || p.flags(a.now)&FlagProtected == 0 {
-		t.Fatalf("alive %v hp %d flags %b, want alive, full, and protected", p.alive, p.hp, p.flags(a.now))
+	kills := sent(a, EventKill)
+	if len(kills) != 1 || kills[0].BulletID == 0 || kills[0].ShooterID != enemy || kills[0].VictimID != p.ID {
+		t.Fatalf("kills %+v, want one naming the bullet, the Crustacean, and the troop", kills)
+	}
+	if got := a.battle.totals; got.Deaths != 1 || !near(got.AverageLifespanSeconds, 2.7) {
+		t.Fatalf("%d deaths living %v s, want 1 living 2.7 s", got.Deaths, got.AverageLifespanSeconds)
 	}
 
-	a.mu.Lock()
-	a.spawnBullet(enemy, p.x+100, p.y, math.Pi)
-	a.mu.Unlock()
+	run(a, 10)
+	if _, ok := a.troops[p.ID]; ok || a.alive() != 0 {
+		t.Fatalf("%d alive and the dead troop kept: %v, want it gone for good", a.alive(), ok)
+	}
+}
+
+func TestProtectedTroopsLetBulletsPass(t *testing.T) {
+	a := newArena(t, 0)
+	p := place(t, a, lane[0], lane[1])
+	p.protectedUntil = spawnProtection
+
+	shoot(a, p)
 	run(a, 0.15)
+
 	if p.hp != maxHP {
 		t.Fatalf("hp %d while protected, want %d", p.hp, maxHP)
 	}
+}
 
-	run(a, 1.9)
+func TestBaseTroopsTopTheSideUpToTwentyWithoutRespawning(t *testing.T) {
+	a := newArena(t, 20)
+	run(a, 0.05)
+	if got := a.alive(); got != 20 || a.battle.totals.Fielded != 20 {
+		t.Fatalf("%d alive of %d fielded, want 20 of 20", got, a.battle.totals.Fielded)
+	}
+
 	a.mu.Lock()
-	a.spawnBullet(enemy, p.x+100, p.y, math.Pi)
+	for _, p := range a.troops {
+		p.alive = false
+		a.died(p)
+
+		break
+	}
 	a.mu.Unlock()
-	run(a, 0.15)
-	if p.hp != maxHP-bulletDamage {
-		t.Fatalf("hp %d after protection ended, want %d", p.hp, maxHP-bulletDamage)
+	run(a, 0.05)
+
+	if got := a.alive(); got != 20 || len(a.troops) != 20 || a.battle.totals.Fielded != 21 {
+		t.Fatalf("%d alive, %d kept, %d fielded, want a new troop in place of the dead one", got, len(a.troops), a.battle.totals.Fielded)
 	}
 }
 
-func TestBotsFillTheSideAndLeaveForHumans(t *testing.T) {
+func TestReinforcementsStopAtTheCap(t *testing.T) {
 	a := newArena(t, 3)
-
-	run(a, 0.05)
-	if got := a.count(true); got != 3 {
-		t.Fatalf("%d bots, want 3", got)
-	}
-
-	join(t, a, 1500, 1600)
-	run(a, 0.05)
-	if got := a.count(true); got != 2 {
-		t.Fatalf("%d bots after a human joined, want 2", got)
-	}
-}
-
-func TestAFrameListsTheReceivingPlayerFirstThenTheNearest(t *testing.T) {
-	a := newArena(t, 0)
-	far := join(t, a, 2500, 1600)
-	me := join(t, a, 1500, 1600)
-	close := join(t, a, 1600, 1600)
 	run(a, 0.05)
 
-	a.mu.RLock()
-	f := a.view(me)
-	a.mu.RUnlock()
-
-	if len(f.Players) != 3 || f.Players[0].ID != me.ID || f.Players[1].ID != close.ID || f.Players[2].ID != far.ID {
-		t.Fatalf("players %+v, want me, close, far", f.Players)
-	}
-	if f.Special != 0 || f.Respawn != 0 || len(f.PowerUps) != 3 {
-		t.Fatalf("frame %+v, want a ready special, no respawn, three power-ups", f)
-	}
-}
-
-func TestJoinNamesAreCleaned(t *testing.T) {
-	for _, c := range []struct{ in, want string }{
-		{"  Ada  ", "Ada"},
-		{"   ", ""},
-		{"aaaaaaaaaaaaaaaë", "aaaaaaaaaaaaaaa"},
-		{"sh1t head", ""},
-		{"f u c k", ""},
-		{"fu2ck", ""},
-		{"Push It", "Push It"},
-		{"Scunthorpe", "Scunthorpe"},
-		{"Kevin's big dicky", ""},
-	} {
-		if got := CleanName(c.in); got != c.want {
-			t.Errorf("CleanName(%q) = %q, want %q", c.in, got, c.want)
+	for range 2 {
+		troop, err := a.Reinforce()
+		if err != nil {
+			t.Fatal(err)
+		}
+		zone := a.world.Spawns[string(FactionGopherz)]
+		if troop.Flags&FlagReinforcement == 0 || troop.Flags&FlagProtected == 0 || troop.X < zone.X || troop.X > zone.X+zone.W {
+			t.Fatalf("troop %+v, want a protected reinforcement in the spawn zone", troop)
 		}
 	}
-}
-
-func TestAJoinWithNoUsableNameIsRefusedAndHoldsNoSeat(t *testing.T) {
-	a := New(Config{BotsPerSide: 2, MaxPlayers: 1, MaxPerAddress: 5})
-	t.Cleanup(a.Close)
-
-	for _, name := range []string{"", "   ", "\x00\x01", "sh1t head"} {
-		if _, err := a.Join(name); !errors.Is(err, ErrNoName) {
-			t.Fatalf("Join(%q) = %v, want ErrNoName", name, err)
-		}
+	if _, err := a.Reinforce(); !errors.Is(err, ErrFull) {
+		t.Fatalf("a sixth troop: %v, want ErrFull at the cap of 5", err)
 	}
-	if _, err := a.Join("Ada"); err != nil {
-		t.Fatalf("Join(Ada) after the refusals = %v, want a seat", err)
+	if got := a.battle.totals; got.Fielded != 5 || got.Reinforcements != 2 {
+		t.Fatalf("%d fielded with %d reinforcements, want 5 with 2", got.Fielded, got.Reinforcements)
 	}
 }
 
-func TestTheNameFilterAgreesWithEveryRepo(t *testing.T) {
-	vectors := load[struct {
-		Cases []struct {
-			Name      string `json:"name"`
-			Offensive bool   `json:"offensive"`
-		} `json:"cases"`
-	}](t, "names.json")
-	for _, c := range vectors.Cases {
-		if got := isOffensive(c.Name); got != c.Offensive {
-			t.Errorf("isOffensive(%q) = %v, want %v", c.Name, got, c.Offensive)
-		}
-	}
-}
-
-func TestALongStepCannotCarryAPlayerThroughAWall(t *testing.T) {
-	a := newArena(t, 0)
-	p := join(t, a, 580, 500)
-	p.speedUntil = 100
-	p.SetInput(Input{MovePower: 255})
-
+func TestEveryHourANewBattleStartsFromTwentyTroops(t *testing.T) {
+	a, c := newArenaAt(t, 20, time.Date(2026, 12, 7, 16, 59, 59, 0, time.UTC))
+	a.Step()
+	old := place(t, a, lane[0], lane[1])
+	s := link(t, a)
 	a.mu.Lock()
-	a.advance(0.25)
+	a.battle.totals.Kills = 5
 	a.mu.Unlock()
 
-	if p.x > 580 {
-		t.Fatalf("x %v, want the player held at 580 by the wall at 600", p.x)
+	c.now = c.now.Add(time.Second)
+	a.Step()
+
+	final := false
+	for len(s.out) > 0 {
+		message := <-s.out
+		var stats LinkStats
+		if json.Unmarshal(message.data, &stats) == nil && stats.Final {
+			final = stats.Totals.Kills == 5 && stats.Veteran != nil
+		}
+	}
+	if !final {
+		t.Fatal("no final stats with the old battle's kills and Veteran went to the peer")
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if want := time.Date(2026, 12, 7, 17, 0, 0, 0, time.UTC).Unix(); a.battle.id != want {
+		t.Fatalf("battle %d, want %d", a.battle.id, want)
+	}
+	if _, ok := a.troops[old.ID]; ok || a.alive() != 20 || a.battle.totals.Kills != 0 || a.battle.totals.Fielded != 20 {
+		t.Fatalf("old troop kept %v, %d alive, totals %+v, want 20 fresh troops and zeroed totals", ok, a.alive(), a.battle.totals)
 	}
 }
 
-func TestHoldingFireThroughDeathDoesNotBurstOnRespawn(t *testing.T) {
-	a := newArena(t, 0)
-	p := join(t, a, 1500, 1600)
-	run(a, spawnProtection)
-	p.SetInput(Input{Fire: true})
-	for range 5 {
-		a.mu.Lock()
-		a.spawnBullet(enemy, p.x+100, p.y, math.Pi)
-		a.mu.Unlock()
-		run(a, 0.15)
+func TestTheAceCountsFromTheHourAndKeepsKillsLandedAfterItDied(t *testing.T) {
+	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 16, 30, 0, 0, time.UTC))
+	first := place(t, a, lane[0], lane[1])
+	second := place(t, a, lane[0]+100, lane[1])
+
+	a.mu.Lock()
+	a.scored(first.ID, 0)
+	c.now = c.now.Add(10 * time.Second)
+	a.scored(second.ID, 0)
+	if a.battle.ace.ID != first.ID || a.battle.ace.At != 1800 {
+		t.Fatalf("ace %+v on a tie, want the first to one kill, 1800 s into the battle", a.battle.ace)
 	}
-	run(a, respawnDelay)
-	if !p.alive {
-		t.Fatal("not respawned")
+	second.alive = false
+	a.mu.Unlock()
+	run(a, 0.05)
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c.now = c.now.Add(10 * time.Second)
+	a.scored(second.ID, 0)
+	if ace := a.battle.ace; ace.ID != second.ID || ace.Kills != 2 || ace.At != 1820 || ace.Tag != second.Tag() {
+		t.Fatalf("ace %+v, want the buried second troop with 2 kills at 1820 s", ace)
+	}
+}
+
+func TestTheVeteranIsTheLongestLifeAliveOrDead(t *testing.T) {
+	a := newArena(t, 0)
+	early := place(t, a, lane[0], lane[1])
+	run(a, 10)
+	late := place(t, a, lane[0]+100, lane[1])
+
+	a.mu.Lock()
+	early.alive = false
+	a.died(early)
+	a.mu.Unlock()
+	run(a, 5)
+	a.mu.Lock()
+	a.checkVeteran(late)
+	if a.battle.veteran.ID != early.ID || !near(a.battle.veteran.Seconds, 10) {
+		t.Fatalf("veteran %+v, want the dead troop that lived 10 s", a.battle.veteran)
+	}
+	a.mu.Unlock()
+
+	run(a, 6)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.checkVeteran(late)
+	if a.battle.veteran.ID != late.ID || !near(a.battle.veteran.Seconds, 11) {
+		t.Fatalf("veteran %+v, want the living troop at 11 s", a.battle.veteran)
+	}
+}
+
+func TestLeadChangesOnlyWhenTheOtherSideGetsAhead(t *testing.T) {
+	var b battle
+	for _, kills := range [][2]int{{1, 0}, {1, 1}, {2, 1}, {2, 3}, {2, 5}, {6, 5}} {
+		b.countLead(kills[0], kills[1])
 	}
 
-	before := a.nextBullet
+	if b.lead.Changes != 2 {
+		t.Fatalf("%d lead changes, want 2: Crustaceanz took it, then Gopherz took it back", b.lead.Changes)
+	}
+	if want := (Lead{Faction: FactionCrustaceanz, Kills: 3}); b.lead.Biggest == nil || *b.lead.Biggest != want {
+		t.Fatalf("biggest lead %+v, want %+v", b.lead.Biggest, want)
+	}
+}
+
+func TestHitsKillsAndBurstKillsReportedByThePeerAreCounted(t *testing.T) {
+	a := newArena(t, 0)
+	p := place(t, a, open[0], open[1])
+	p.SetInput(Input{Special: true})
+	run(a, 0.05)
+	p.SetInput(Input{Fire: true})
+	run(a, 0.05)
+	p.SetInput(Input{})
+	burst, shot := a.bullets[0].id, a.bullets[len(a.bullets)-1].id
+	// The peer reports after our copies of the bullets are gone.
 	run(a, 1)
 
-	if shots := a.nextBullet - before; shots != 4 {
-		t.Fatalf("%d shots in the first second after respawn, want 4", shots)
+	receive(a, LinkTick{Events: []Event{
+		{Type: EventHit, BulletID: burst, ShooterID: p.ID, VictimID: enemy},
+		{Type: EventKill, BulletID: burst, ShooterID: p.ID, VictimID: enemy},
+		{Type: EventHit, BulletID: shot, ShooterID: p.ID, VictimID: enemy + 1},
+		{Type: EventKill, BulletID: shot, ShooterID: p.ID, VictimID: enemy + 1},
+		{Type: EventHit, BulletID: 999, ShooterID: 999, VictimID: enemy + 2},
+		{Type: EventKill, BulletID: 999, ShooterID: 999, VictimID: enemy + 2},
+	}})
+
+	got := a.battle.totals
+	if got.Shots != burstBullets+1 || got.Hits != 2 || got.Kills != 2 || got.SpecialEffect != 1 || got.Specials != 1 {
+		t.Fatalf("totals %+v, want 13 shots, 2 hits, 2 kills, 1 Burst kill, 1 special, and nothing for the last hour's shooter", got)
+	}
+}
+
+func TestATroopWithNoEnemyInSightMarchesTowardTheNearest(t *testing.T) {
+	a := newArena(t, 0)
+	p := place(t, a, lane[0], lane[1])
+	a.peer.troops[enemy] = Troop{ID: enemy, X: lane[0], Y: 1500, HP: maxHP}
+	a.peer.troops[enemy+1] = Troop{ID: enemy + 1, X: 4000, Y: 200, HP: maxHP}
+
+	input, steer := a.decide(p)
+
+	if !steer || input.Fire || !near(input.MoveAngle, math.Pi/2) {
+		t.Fatalf("input %+v steer %v, want a march straight down to the nearest enemy without firing", input, steer)
+	}
+}
+
+func TestAGopherBurstsIntoACrowd(t *testing.T) {
+	a := newArena(t, 0)
+	p := place(t, a, lane[0], lane[1])
+	for i := range uint32(3) {
+		a.peer.troops[enemy+i] = Troop{ID: enemy + i, X: lane[0] + 300 + float64(i)*50, Y: lane[1], HP: maxHP}
+	}
+
+	input, _ := a.decide(p)
+	if !input.Fire || !input.Special {
+		t.Fatalf("input %+v, want firing and the special with three enemies within 500", input)
+	}
+
+	delete(a.peer.troops, enemy+2)
+	if input, _ = a.decide(p); input.Special {
+		t.Fatal("used the special on two enemies")
+	}
+}
+
+func TestAViewSeesOnlyWhatIsInsideItNearestTheCenterFirst(t *testing.T) {
+	a := newArena(t, 0)
+	center := place(t, a, 1000, 1000)
+	margin := place(t, a, 1500+150, 1000)
+	place(t, a, 2500, 1000)
+	a.peer.troops[enemy] = Troop{ID: enemy, X: 1100, Y: 1000, HP: maxHP}
+	a.peer.troops[enemy+1] = Troop{ID: enemy + 1, X: 1050, Y: 1000}
+	a.battle.aceID = margin.ID
+
+	f := a.view(View{X: 500, Y: 700, W: 1000, H: 600})
+
+	ids := make([]uint32, len(f.Troops))
+	for i, troop := range f.Troops {
+		ids[i] = troop.ID
+	}
+	if len(ids) != 3 || ids[0] != center.ID || ids[1] != enemy || ids[2] != margin.ID {
+		t.Fatalf("troops %v, want the center, the living Crustacean, then the one in the margin", ids)
+	}
+	if f.Ace != margin.ID {
+		t.Fatalf("ace %d, want %d", f.Ace, margin.ID)
 	}
 }
 
@@ -393,36 +544,5 @@ func TestAMessageBudgetAllowsABurstThenRefillsAtSixtyASecond(t *testing.T) {
 	}
 	if got := spendAll(&b, start.Add(time.Hour)); got != 200 {
 		t.Fatalf("an hour idle allowed %d messages at once, want at most the 200 burst", got)
-	}
-}
-
-func TestMeasureHandsNamedHumansOfBothFactionsToTheHallOfFame(t *testing.T) {
-	var recorded []Leader
-	a := New(Config{BotsPerSide: 2, MaxPlayers: 10, MaxPerAddress: 5, Record: func(l Leader) { recorded = append(recorded, l) }})
-	t.Cleanup(a.Close)
-	ada, err := a.Join("Ada")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.Step()
-	a.mu.Lock()
-	ada.score = 31
-	a.peer.scores = []LinkScore{
-		{ID: CrustaceanBit | 1, Name: "Ferris", Score: 12},
-		{ID: CrustaceanBit | 3, Name: "Ferris #3", Score: 50, Bot: true},
-	}
-	a.mu.Unlock()
-
-	if err := a.Measure(); err != nil {
-		t.Fatal(err)
-	}
-
-	slices.SortFunc(recorded, func(x, y Leader) int { return cmp.Compare(x.Name, y.Name) })
-	want := []Leader{
-		{Name: "Ada", Faction: FactionGopherz, Score: 31},
-		{Name: "Ferris", Faction: FactionCrustaceanz, Score: 12},
-	}
-	if !slices.Equal(recorded, want) {
-		t.Fatalf("recorded %+v, want %+v", recorded, want)
 	}
 }
