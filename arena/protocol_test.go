@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -235,38 +236,97 @@ func jsonEqual(t *testing.T, a, b []byte) bool {
 	return reflect.DeepEqual(left, right)
 }
 
-func TestTheMapKeepsEverythingInsideTheArena(t *testing.T) {
-	m, err := LoadMap()
-	if err != nil {
-		t.Fatalf("load map: %v", err)
-	}
-	if m.Width != 8000 || m.Height != 5000 || len(m.Obstacles) == 0 || len(m.PowerUps) == 0 {
-		t.Fatalf("map %vx%v with %d obstacles and %d power-ups", m.Width, m.Height, len(m.Obstacles), len(m.PowerUps))
-	}
-	inside := func(x, y, w, h float64) bool { return x >= 0 && y >= 0 && x+w <= m.Width && y+h <= m.Height }
-	for i, o := range m.Obstacles {
-		box := inside(o.X, o.Y, o.W, o.H)
-		if o.Kind == "circle" {
-			box = inside(o.X-o.R, o.Y-o.R, 2*o.R, 2*o.R)
-		}
-		if !box {
-			t.Errorf("obstacle %d %+v leaves the arena", i, o)
-		}
-	}
-	for faction, s := range m.Spawns {
-		if !inside(s.X, s.Y, s.W, s.H) {
-			t.Errorf("%s spawn %+v leaves the arena", faction, s)
-		}
-		for i := range 400 {
-			x, y := s.X+troopRadius+float64(i%20)*(s.W-2*troopRadius)/19, s.Y+troopRadius+float64(i/20)*(s.H-2*troopRadius)/19
-			if m.blocked(x, y, troopRadius) {
-				t.Errorf("%s spawn has an obstacle at (%v, %v)", faction, x, y)
+func TestEveryArenaKeepsEverythingInsideAndMirrored(t *testing.T) {
+	for _, arena := range Arenas {
+		t.Run(arena, func(t *testing.T) {
+			m, err := LoadMap(arena)
+			if err != nil {
+				t.Fatalf("load map: %v", err)
 			}
-		}
+			if m.Arena != arena || m.Width != 8000 || m.Height != 5000 || len(m.Obstacles) == 0 || len(m.PowerUps) == 0 || len(m.Airdrops) != 6 {
+				t.Fatalf("map %q %vx%v with %d obstacles, %d power-ups and %d airdrops", m.Arena, m.Width, m.Height, len(m.Obstacles), len(m.PowerUps), len(m.Airdrops))
+			}
+			inside := func(x, y, w, h float64) bool { return x >= 0 && y >= 0 && x+w <= m.Width && y+h <= m.Height }
+			for i, o := range m.Obstacles {
+				box := inside(o.X, o.Y, o.W, o.H)
+				if o.Kind == "circle" {
+					box = inside(o.X-o.R, o.Y-o.R, 2*o.R, 2*o.R)
+				}
+				if !box {
+					t.Errorf("obstacle %d %+v leaves the arena", i, o)
+				}
+			}
+			for faction, s := range m.Spawns {
+				if !inside(s.X, s.Y, s.W, s.H) {
+					t.Errorf("%s spawn %+v leaves the arena", faction, s)
+				}
+				for i := range 400 {
+					x, y := s.X+troopRadius+float64(i%20)*(s.W-2*troopRadius)/19, s.Y+troopRadius+float64(i/20)*(s.H-2*troopRadius)/19
+					if m.blocked(x, y, troopRadius) {
+						t.Errorf("%s spawn has an obstacle at (%v, %v)", faction, x, y)
+					}
+				}
+			}
+			for i, p := range m.PowerUps {
+				if int(p.ID) != i || !inside(p.X, p.Y, 0, 0) || m.blocked(p.X, p.Y, troopRadius) {
+					t.Errorf("power-up %d %+v is misnumbered, outside the arena or blocked", i, p)
+				}
+			}
+			for i, z := range m.Zones {
+				if !inside(z.X, z.Y, z.W, z.H) {
+					t.Errorf("zone %d %+v leaves the arena", i, z)
+				}
+			}
+			for i, d := range m.Airdrops {
+				if d.X != m.Width/2 || m.blocked(d.X, d.Y, troopRadius) {
+					t.Errorf("airdrop %d %+v is off the center line or blocked", i, d)
+				}
+			}
+
+			// Every obstacle, zone and power-up spot has its mirror on the other half.
+			mirrored := func(x float64) float64 { return m.Width - x }
+			for _, o := range m.Obstacles {
+				want := Obstacle{Kind: o.Kind, X: mirrored(o.X) - o.W, Y: o.Y, W: o.W, H: o.H, R: o.R}
+				if o.Kind == "circle" {
+					want.X = mirrored(o.X)
+				}
+				if !slices.Contains(m.Obstacles, want) {
+					t.Errorf("obstacle %+v has no mirror", o)
+				}
+			}
+			for _, z := range m.Zones {
+				if !slices.Contains(m.Zones, Zone{Kind: z.Kind, Rect: Rect{X: mirrored(z.X) - z.W, Y: z.Y, W: z.W, H: z.H}}) {
+					t.Errorf("zone %+v has no mirror", z)
+				}
+			}
+			for _, p := range m.PowerUps {
+				twin := m.PowerUps[p.ID^1]
+				if twin.Kind != p.Kind || twin.X != mirrored(p.X) || twin.Y != p.Y {
+					t.Errorf("power-up %+v has no mirror", p)
+				}
+			}
+		})
 	}
-	for i, p := range m.PowerUps {
-		if int(p.ID) != i || !inside(p.X, p.Y, 0, 0) {
-			t.Errorf("power-up %d %+v is misnumbered or outside the arena", i, p)
+}
+
+func TestEachBattleIsFoughtInTheArenaOfItsHour(t *testing.T) {
+	var vectors struct {
+		Order []string `json:"order"`
+		Cases []struct {
+			Battle int64  `json:"battle"`
+			Arena  string `json:"arena"`
+		} `json:"cases"`
+	}
+	data, err := os.ReadFile("../protocol/vectors/arenas.json")
+	if err != nil || json.Unmarshal(data, &vectors) != nil {
+		t.Fatalf("read arenas.json: %v", err)
+	}
+	if !slices.Equal(Arenas, vectors.Order) {
+		t.Fatalf("arenas %v, want %v", Arenas, vectors.Order)
+	}
+	for _, c := range vectors.Cases {
+		if got := ArenaFor(c.Battle); got != c.Arena {
+			t.Errorf("battle %d in %s, want %s", c.Battle, got, c.Arena)
 		}
 	}
 }

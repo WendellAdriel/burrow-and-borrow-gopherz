@@ -31,22 +31,58 @@ type PowerUpSpot struct {
 	Y    float64 `json:"y"`
 }
 
-// Map is the shared battlefield from protocol/map.json, with its obstacles indexed by grid square.
+// Zone is a patch of terrain: "ice" troops slide on, or "water" that slows them.
+type Zone struct {
+	Kind string `json:"kind"`
+	Rect
+}
+
+// Spot is a place on the map, such as where an airdrop lands.
+type Spot struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+// Arenas are the battlefields in the order battles take them, one per UTC hour.
+var Arenas = []string{"forest", "desert", "snow", "swamp", "ruins"}
+
+// ArenaFor is the arena of the battle that starts at the Unix second id.
+func ArenaFor(id int64) string {
+	n := int64(len(Arenas))
+	hour := id / 3600
+	if id%3600 < 0 {
+		hour--
+	}
+
+	return Arenas[(hour%n+n)%n]
+}
+
+// Map is a shared battlefield from protocol/maps, with its obstacles indexed by grid square.
 type Map struct {
+	Arena     string          `json:"arena"`
 	Width     float64         `json:"width"`
 	Height    float64         `json:"height"`
 	Spawns    map[string]Rect `json:"spawns"`
 	Obstacles []Obstacle      `json:"obstacles"`
 	PowerUps  []PowerUpSpot   `json:"powerUps"`
+	Zones     []Zone          `json:"zones"`
+	Airdrops  []Spot          `json:"airdrops"`
+	Fog       bool            `json:"fog"`
+	Sandstorm bool            `json:"sandstorm"`
 
 	cols  int
 	cells [][]int
 }
 
-// LoadMap parses the embedded protocol/map.json, rejecting unknown obstacle and power-up kinds.
-func LoadMap() (Map, error) {
+// LoadMap parses the arena's embedded protocol/maps file, rejecting unknown obstacle, power-up and
+// zone kinds.
+func LoadMap(arena string) (Map, error) {
+	data, err := protocol.Maps.ReadFile("maps/" + arena + ".json")
+	if err != nil {
+		return Map{}, err
+	}
 	var m Map
-	if err := json.Unmarshal(protocol.Map, &m); err != nil {
+	if err := json.Unmarshal(data, &m); err != nil {
 		return Map{}, err
 	}
 	for i, o := range m.Obstacles {
@@ -55,8 +91,13 @@ func LoadMap() (Map, error) {
 		}
 	}
 	for i, p := range m.PowerUps {
-		if p.Kind != "speed" && p.Kind != "rapid" {
+		if _, ok := powerUpKinds[p.Kind]; !ok {
 			return Map{}, fmt.Errorf("power-up %d has unknown kind %q", i, p.Kind)
+		}
+	}
+	for i, z := range m.Zones {
+		if z.Kind != "ice" && z.Kind != "water" {
+			return Map{}, fmt.Errorf("zone %d has unknown kind %q", i, z.Kind)
 		}
 	}
 	m.index()

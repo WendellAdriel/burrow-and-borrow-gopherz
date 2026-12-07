@@ -24,6 +24,7 @@ type Welcome struct {
 	Type     string  `json:"type"`
 	Protocol int     `json:"protocol"`
 	Server   Faction `json:"server"`
+	Arena    string  `json:"arena"`
 }
 
 // Meter is one server's live numbers. Tasks counts goroutines here and Tokio tasks on Crustaceanz.
@@ -93,6 +94,8 @@ type Lead struct {
 // peer's meter and the RTT are left out while the link is down.
 type Battle struct {
 	ID                   int64               `json:"id"`
+	Arena                string              `json:"arena"`
+	Airdrop              *Airdrop            `json:"airdrop"`
 	StartedAt            string              `json:"startedAt"`
 	EndsAt               string              `json:"endsAt"`
 	LinkUp               bool                `json:"linkUp"`
@@ -106,6 +109,13 @@ type Battle struct {
 	Veteran              *Veteran            `json:"veteran"`
 	Runtime              map[Faction]Runtime `json:"runtime"`
 	Meters               map[Faction]Meter   `json:"meters"`
+}
+
+// Airdrop is the crate waiting on the map.
+type Airdrop struct {
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+	Kind string  `json:"kind"`
 }
 
 // BattleMessage is the battle as a viewer gets it, once a second.

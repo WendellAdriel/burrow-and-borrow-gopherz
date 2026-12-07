@@ -2,12 +2,12 @@
 // client repo through make protocol-sync.
 package protocol
 
-import _ "embed"
+import "embed"
 
-// Map is protocol/map.json, the arena both servers and the client share.
+// Maps holds protocol/maps/<arena>.json, the battlefields both servers and the client share.
 //
-//go:embed map.json
-var Map []byte
+//go:embed maps/*.json
+var Maps embed.FS
 
 // Tags is protocol/tags.json, the words troop tags are made of.
 //

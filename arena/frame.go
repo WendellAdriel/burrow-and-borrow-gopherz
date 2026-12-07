@@ -7,9 +7,9 @@ import (
 	"math"
 )
 
-// Wire format from protocol/PROTOCOL.md, version 2.
+// Wire format from protocol/PROTOCOL.md, version 3.
 const (
-	ProtocolVersion = 2
+	ProtocolVersion = 3
 
 	FlagReinforcement = 1 << 0
 	FlagShield        = 1 << 1
@@ -46,6 +46,7 @@ type Troop struct {
 	Flags     uint8   `json:"flags"`
 	Adjective uint8   `json:"adjective"`
 	Noun      uint8   `json:"noun"`
+	Class     uint8   `json:"class"`
 }
 
 type Bullet struct {
@@ -134,7 +135,7 @@ func appendTroop(buf []byte, t *Troop) []byte {
 	buf = binary.LittleEndian.AppendUint32(buf, t.ID)
 	buf = appendAngle(appendPosition(appendPosition(buf, t.X), t.Y), t.Angle)
 
-	return append(buf, t.HP, t.Flags, t.Adjective, t.Noun)
+	return append(buf, t.HP, t.Flags, t.Adjective, t.Noun, t.Class)
 }
 
 func appendPosition(buf []byte, v float64) []byte {
@@ -185,7 +186,7 @@ func (r *reader) angle() float64    { return angleFrom(r.u16()) }
 func (r *reader) troop() Troop {
 	return Troop{
 		ID: r.u32(), X: r.position(), Y: r.position(), Angle: r.angle(),
-		HP: r.u8(), Flags: r.u8(), Adjective: r.u8(), Noun: r.u8(),
+		HP: r.u8(), Flags: r.u8(), Adjective: r.u8(), Noun: r.u8(), Class: r.u8(),
 	}
 }
 

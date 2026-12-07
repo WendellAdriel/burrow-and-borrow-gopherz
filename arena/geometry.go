@@ -3,16 +3,19 @@ package arena
 import "math"
 
 const (
-	powerUpSpeed uint8 = 1
-	powerUpRapid uint8 = 2
+	powerUpSpeed      uint8 = 1
+	powerUpRapid      uint8 = 2
+	powerUpMedkit     uint8 = 3
+	powerUpDamage     uint8 = 4
+	powerUpRicochet   uint8 = 5
+	powerUpOvershield uint8 = 6
+	powerUpRally      uint8 = 7
 )
 
-func powerUpKind(kind string) uint8 {
-	if kind == "speed" {
-		return powerUpSpeed
-	}
-
-	return powerUpRapid
+// powerUpKinds numbers the kinds in protocol/maps the way the wire does.
+var powerUpKinds = map[string]uint8{
+	"speed": powerUpSpeed, "rapid": powerUpRapid, "medkit": powerUpMedkit, "damage": powerUpDamage,
+	"ricochet": powerUpRicochet, "overshield": powerUpOvershield, "rally": powerUpRally,
 }
 
 // gridCell is the side of the squares that index obstacles, so a troop or a bullet only checks the

@@ -164,7 +164,7 @@ func (a *Arena) stream(ctx context.Context, conn *websocket.Conn, v *viewer) {
 	s.deadline.Stop()
 	defer s.deadline.Stop()
 
-	if a.writeJSON(s, Welcome{Type: "welcome", Protocol: ProtocolVersion, Server: FactionGopherz}) != nil {
+	if a.writeJSON(s, Welcome{Type: "welcome", Protocol: ProtocolVersion, Server: FactionGopherz, Arena: a.world.Arena}) != nil {
 		return
 	}
 

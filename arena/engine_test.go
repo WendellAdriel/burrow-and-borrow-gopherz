@@ -11,7 +11,7 @@ import (
 
 // Expected numbers come from the war rules: radius 20, speed 260/s, bullets 900/s for 900 units,
 // 20 damage, a shot every 250 ms (125 ms with Rapid Fire), a 15 s special cooldown, and no
-// respawns. Spots come from protocol/map.json: the lane along y 200 from x 500 to 1600 is clear,
+// respawns. Spots come from protocol/maps/forest.json: the lane along y 200 from x 500 to 1600 is clear,
 // and the log at x 1802, y 3857 has open ground to its left.
 
 const enemy = CrustaceanBit | 7

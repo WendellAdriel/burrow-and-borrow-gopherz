@@ -128,9 +128,9 @@ type powerUp struct {
 
 // New creates the battlefield from the shared map. Troops arrive on the first step.
 func New(config Config) *Arena {
-	world, err := LoadMap()
+	world, err := LoadMap("forest")
 	if err != nil {
-		panic("arena: protocol/map.json is invalid: " + err.Error())
+		panic("arena: protocol/maps/forest.json is invalid: " + err.Error())
 	}
 	if config.Now == nil {
 		config.Now = time.Now
@@ -149,7 +149,7 @@ func New(config Config) *Arena {
 	a.battle = newBattle(a.hour())
 
 	for _, spot := range world.PowerUps {
-		p := powerUp{id: spot.ID, kind: powerUpKind(spot.Kind), x: spot.X, y: spot.Y, waiting: spot.ID%2 == 0}
+		p := powerUp{id: spot.ID, kind: powerUpKinds[spot.Kind], x: spot.X, y: spot.Y, waiting: spot.ID%2 == 0}
 		if spot.ID%2 == 0 {
 			a.powerUps = append(a.powerUps, p)
 		} else {
@@ -331,9 +331,10 @@ func (a *Arena) pickUp(p *Fighter) {
 
 func (a *Arena) apply(p *Fighter, kind uint8) {
 	a.battle.totals.PowerUps++
-	if kind == powerUpSpeed {
+	switch kind {
+	case powerUpSpeed:
 		p.speedUntil = a.now + powerUpEffect
-	} else {
+	case powerUpRapid:
 		p.rapidUntil = a.now + powerUpEffect
 	}
 }

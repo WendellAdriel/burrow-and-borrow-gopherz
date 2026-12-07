@@ -18,6 +18,7 @@ type Fighter struct {
 	ID            uint32
 	Adjective     uint8
 	Noun          uint8
+	Class         uint8
 	Reinforcement bool
 
 	x, y, angle    float64
@@ -98,6 +99,6 @@ func (p *Fighter) flags(now float64) uint8 {
 func (p *Fighter) record(now float64) Troop {
 	return Troop{
 		ID: p.ID, X: p.x, Y: p.y, Angle: p.angle, HP: p.hp, Flags: p.flags(now),
-		Adjective: p.Adjective, Noun: p.Noun,
+		Adjective: p.Adjective, Noun: p.Noun, Class: p.Class,
 	}
 }
