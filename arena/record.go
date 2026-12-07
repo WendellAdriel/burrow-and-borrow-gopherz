@@ -211,11 +211,13 @@ func (a *Arena) resumeRunning(r Record) {
 		ace.ID = 0
 		b.ace = betterAce(&ace, b.ace)
 	}
+	// The saved overall Ace may be a Crustacean, so our best class Ace stands in as our own Ace.
 	for c := range uint8(len(classes)) {
 		if saved := *r.Stats.ClassAces.at(c); saved != nil && saved.Faction == FactionGopherz {
 			ace := *saved
 			ace.ID = 0
 			*b.classAces.at(c) = betterAce(&ace, *b.classAces.at(c))
+			b.ace = betterAce(b.ace, &ace)
 		}
 	}
 	if saved := r.Stats.Veteran; saved != nil && saved.Faction == FactionGopherz {

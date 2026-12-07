@@ -18,12 +18,19 @@ type Added struct {
 	ID      uint32        `json:"id"`
 	Tag     string        `json:"tag"`
 	Faction arena.Faction `json:"faction"`
+	Class   string        `json:"class"`
 	X       float64       `json:"x"`
 	Y       float64       `json:"y"`
 }
 
-// Store adds a Gopher for the viewer: one a second per IP address, while Gopherz is under its cap.
-// Only the client's pages, or callers sending no Origin, may add troops.
+// choice is the class a viewer asks for, a grunt when left out.
+type choice struct {
+	Class string `json:"class"`
+}
+
+// Store adds a Gopher of the class in ?class= for the viewer, with each class's wait per IP address,
+// while Gopherz is under its cap. Only the client's pages, or callers sending no Origin, may add
+// troops.
 func Store(r *web.Request) *web.Response {
 	app := services.From(r.Context())
 	origin := stats.Origin(app.ClientURL)
@@ -31,23 +38,37 @@ func Store(r *web.Request) *web.Response {
 		return web.Text("").WithStatus(http.StatusForbidden)
 	}
 
-	troop, err := app.Arena.Reinforce(r.IP())
+	asked := choice{Class: "grunt"}
+	_ = r.QueryInto(&asked)
+	class, known := arena.ClassNamed(asked.Class)
+	if !known {
+		return web.JSON(map[string]any{"message": "unknown class, use grunt, heavy, scout, sniper or medic"}).
+			WithStatus(http.StatusUnprocessableEntity).
+			WithHeader("Access-Control-Allow-Origin", origin).
+			WithHeader("Cache-Control", "no-store")
+	}
+
+	troop, err := app.Arena.Reinforce(r.IP(), class)
 	var wait *arena.WaitError
 	var response *web.Response
 	switch {
 	case errors.As(err, &wait):
 		response = web.JSON(map[string]any{
-			"message":          "one troop a second, try again shortly",
+			"message":          "wait before adding another " + asked.Class,
 			"retryAfterMillis": (wait.RetryAfter + time.Millisecond - 1).Milliseconds(),
 		}).WithStatus(http.StatusTooManyRequests)
 	case errors.Is(err, arena.ErrFull):
 		response = web.JSON(map[string]any{
 			"message": fmt.Sprintf("Gopherz is at its cap of %d troops", app.Arena.MaxTroops()),
 		}).WithStatus(http.StatusConflict)
+	case errors.Is(err, arena.ErrClassFull):
+		response = web.JSON(map[string]any{
+			"message": "Gopherz already has its 20 heavies",
+		}).WithStatus(http.StatusConflict)
 	default:
 		response = web.JSON(Added{
 			ID: troop.ID, Tag: arena.Tag(arena.FactionGopherz, troop.Adjective, troop.Noun),
-			Faction: arena.FactionGopherz, X: troop.X, Y: troop.Y,
+			Faction: arena.FactionGopherz, Class: asked.Class, X: troop.X, Y: troop.Y,
 		}).WithStatus(http.StatusCreated)
 	}
 

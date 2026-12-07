@@ -232,4 +232,10 @@ func TestResumingACheckpointKeepsPerClassTotalsAndAcesOfBothSides(t *testing.T) 
 	if b.ClassAces.Heavy == nil || b.ClassAces.Heavy.Tag != "Brave Gopher" || b.ClassAces.Sniper == nil || b.ClassAces.Sniper.Tag != "Calm Crab" {
 		t.Fatalf("class aces %+v, want the saved heavy Gopher and sniper Crab", b.ClassAces)
 	}
+	a.mu.Lock()
+	stats := a.linkStats(false)
+	a.mu.Unlock()
+	if stats.Ace == nil || stats.Ace.Tag != "Brave Gopher" {
+		t.Fatalf("our ace %+v, want the saved heavy Gopher though the saved overall Ace was a Crab", stats.Ace)
+	}
 }

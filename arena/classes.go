@@ -1,5 +1,7 @@
 package arena
 
+import "time"
+
 // Troop classes from protocol/PROTOCOL.md, by their wire number.
 const (
 	ClassGrunt uint8 = iota
@@ -21,17 +23,21 @@ type Class struct {
 	Sight        float64
 	// KeepAway is how close a bot lets the nearest enemy come before it sidesteps.
 	KeepAway float64
+	// Wait is how long an IP address waits between the troops of this class it adds.
+	Wait time.Duration
 }
 
 var classes = [...]Class{
-	ClassGrunt:  {Name: "grunt", Radius: 20, HP: 100, Speed: 260, Damage: 20, Range: 900, FireInterval: 0.25, Sight: 900, KeepAway: 300},
-	ClassHeavy:  {Name: "heavy", Radius: 40, HP: 250, Speed: 170, Damage: 35, Range: 900, FireInterval: 0.5, Sight: 900, KeepAway: 300},
-	ClassScout:  {Name: "scout", Radius: 14, HP: 50, Speed: 360, Damage: 15, Range: 700, FireInterval: 0.25, Sight: 1300, KeepAway: 300},
-	ClassSniper: {Name: "sniper", Radius: 20, HP: 80, Speed: 220, Damage: 60, Range: 1600, FireInterval: 1.25, Sight: 1600, KeepAway: 900},
-	ClassMedic:  {Name: "medic", Radius: 20, HP: 100, Speed: 260, Damage: 10, Range: 700, FireInterval: 0.4, Sight: 900, KeepAway: 300},
+	ClassGrunt:  {Name: "grunt", Radius: 20, HP: 100, Speed: 260, Damage: 20, Range: 900, FireInterval: 0.25, Sight: 900, KeepAway: 300, Wait: time.Second},
+	ClassHeavy:  {Name: "heavy", Radius: 40, HP: 250, Speed: 170, Damage: 35, Range: 900, FireInterval: 0.5, Sight: 900, KeepAway: 300, Wait: 5 * time.Second},
+	ClassScout:  {Name: "scout", Radius: 14, HP: 50, Speed: 360, Damage: 15, Range: 700, FireInterval: 0.25, Sight: 1300, KeepAway: 300, Wait: 2 * time.Second},
+	ClassSniper: {Name: "sniper", Radius: 20, HP: 80, Speed: 220, Damage: 60, Range: 1600, FireInterval: 1.25, Sight: 1600, KeepAway: 900, Wait: 3 * time.Second},
+	ClassMedic:  {Name: "medic", Radius: 20, HP: 100, Speed: 260, Damage: 10, Range: 700, FireInterval: 0.4, Sight: 900, KeepAway: 300, Wait: 3 * time.Second},
 }
 
 const (
+	// maxHeavies caps the Heavies a side has alive at once.
+	maxHeavies = 20
 	// maxRadius is the largest class radius, so a bullet's search covers every troop it can touch.
 	maxRadius = 40.0
 	// healRange and healRate: a Medic heals every other ally this close by this many HP a second.
@@ -42,6 +48,17 @@ const (
 // baseRotation is the classes base troops take in turn, restarting each battle: 60% grunts and
 // 10% of each other class, the same on both sides.
 var baseRotation = [...]uint8{ClassGrunt, ClassHeavy, ClassGrunt, ClassScout, ClassGrunt, ClassSniper, ClassGrunt, ClassMedic, ClassGrunt, ClassGrunt}
+
+// ClassNamed is the wire number of the class with the name, and false for an unknown name.
+func ClassNamed(name string) (uint8, bool) {
+	for c, class := range classes {
+		if class.Name == name {
+			return uint8(c), true
+		}
+	}
+
+	return 0, false
+}
 
 // classOf is the class with the wire number c. An unknown number fights as a grunt.
 func classOf(c uint8) Class {

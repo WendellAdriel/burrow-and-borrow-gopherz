@@ -1,6 +1,8 @@
 package arena
 
 import (
+	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"testing"
@@ -263,5 +265,55 @@ func TestAMedicWalksToAHurtAllyAndASniperKeepsItsDistance(t *testing.T) {
 	}
 	if input, _ := a.decide(grunt); !input.Fire || !near(input.MoveAngle, input.AimAngle) {
 		t.Fatalf("grunt input %+v, want it charging at 800 units", input)
+	}
+}
+
+func TestEachClassWaitsItsOwnTimePerAddress(t *testing.T) {
+	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 16, 30, 0, 0, time.UTC))
+	a.config.MaxTroops = 100
+	for _, class := range []uint8{ClassGrunt, ClassHeavy, ClassScout, ClassSniper, ClassMedic} {
+		troop, err := a.Reinforce("10.0.0.1", class)
+		if err != nil || troop.Class != class || troop.HP != classOf(class).HP {
+			t.Fatalf("first %s: %+v, %v, want one added right away with its HP", classOf(class).Name, troop, err)
+		}
+	}
+
+	c.now = c.now.Add(time.Second)
+	for class, want := range map[uint8]time.Duration{ClassGrunt: 0, ClassScout: time.Second, ClassSniper: 2 * time.Second, ClassMedic: 2 * time.Second, ClassHeavy: 4 * time.Second} {
+		_, err := a.Reinforce("10.0.0.1", class)
+		var wait *WaitError
+		if want == 0 && err != nil || want > 0 && (!errors.As(err, &wait) || wait.RetryAfter != want) {
+			t.Fatalf("%s a second later: %v, want a wait of %v", classOf(class).Name, err, want)
+		}
+	}
+}
+
+func TestASideFieldsAtMostTwentyHeaviesAndARefusedAddStartsNoWait(t *testing.T) {
+	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 16, 30, 0, 0, time.UTC))
+	a.config.MaxTroops = 100
+	for i := range 20 {
+		if _, err := a.Reinforce(fmt.Sprintf("10.0.0.%d", i), ClassHeavy); err != nil {
+			t.Fatalf("heavy %d: %v", i+1, err)
+		}
+	}
+
+	if _, err := a.Reinforce("10.0.1.1", ClassHeavy); !errors.Is(err, ErrClassFull) {
+		t.Fatalf("21st heavy: %v, want ErrClassFull", err)
+	}
+	if _, err := a.Reinforce("10.0.1.1", ClassGrunt); err != nil {
+		t.Fatalf("a grunt from the refused address: %v, want it added", err)
+	}
+	a.mu.Lock()
+	for _, p := range a.troops {
+		if p.Class == ClassHeavy {
+			p.alive = false
+
+			break
+		}
+	}
+	a.mu.Unlock()
+	c.now = c.now.Add(time.Millisecond)
+	if _, err := a.Reinforce("10.0.1.1", ClassHeavy); err != nil {
+		t.Fatalf("a heavy after one died, from the address refused before: %v, want it added with no wait", err)
 	}
 }

@@ -39,19 +39,27 @@ const (
 	maxStep = 1.0 / TickRate
 )
 
-// ErrFull is returned by Reinforce when Gopherz already has its maximum of troops alive.
-var ErrFull = errors.New("arena: the side is full")
+var (
+	// ErrFull is returned by Reinforce when Gopherz already has its maximum of troops alive.
+	ErrFull = errors.New("arena: the side is full")
+	// ErrClassFull is returned by Reinforce when Gopherz already has maxHeavies Heavies alive.
+	ErrClassFull = errors.New("arena: the side has its most heavies")
+)
 
-// addCooldown is how long an IP address waits between the troops it adds.
-const addCooldown = time.Second
-
-// WaitError is returned by Reinforce when the address added a troop less than addCooldown ago.
+// WaitError is returned by Reinforce when the address added a troop of the class less than the
+// class's wait ago.
 type WaitError struct {
 	RetryAfter time.Duration
 }
 
 func (e *WaitError) Error() string {
-	return "arena: one troop a second per address, retry in " + e.RetryAfter.String()
+	return "arena: wait before adding another troop of this class, retry in " + e.RetryAfter.String()
+}
+
+// adder is an address adding troops of one class.
+type adder struct {
+	address string
+	class   uint8
 }
 
 // Config sizes the war.
@@ -89,8 +97,8 @@ type Arena struct {
 	nextBullet uint32
 	battle     battle
 	viewers    map[*viewer]struct{}
-	// added is when each address last added a troop, kept for addCooldown.
-	added map[string]time.Time
+	// added is when each address last added a troop of each class, kept for the class's wait.
+	added map[adder]time.Time
 	// saved is the running battle's latest checkpoint, until TakeRecords hands it out.
 	saved *Record
 	// endings are the battles that ended, each until Crustaceanz's final stats come or finalWait
@@ -137,7 +145,7 @@ func New(config Config) *Arena {
 		world:   world,
 		troops:  make(map[uint32]*Fighter),
 		viewers: make(map[*viewer]struct{}),
-		added:   make(map[string]time.Time),
+		added:   make(map[adder]time.Time),
 		sockets: sockets{byAddress: make(map[string]int)},
 	}
 	a.meter.measuredAt, a.meter.cpuTime = time.Now(), processCPUTime()
@@ -201,27 +209,44 @@ func (a *Arena) Step() {
 	a.meter.step(time.Since(started))
 }
 
-// Reinforce adds a troop to Gopherz for a viewer at address. It fails with a *WaitError when the
-// address added one less than a second ago, and with ErrFull when the side is at its cap.
-func (a *Arena) Reinforce(address string) (Troop, error) {
+// Reinforce adds a troop of the class to Gopherz for a viewer at address. It fails with a
+// *WaitError when the address added one of the class less than the class's wait ago, with ErrFull
+// when the side is at its cap, and with ErrClassFull for a Heavy past maxHeavies. A refused add
+// starts no wait.
+func (a *Arena) Reinforce(address string, class uint8) (Troop, error) {
 	now := a.config.Now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if since := now.Sub(a.added[address]); since < addCooldown {
-		return Troop{}, &WaitError{RetryAfter: addCooldown - since}
+	key := adder{address: address, class: class}
+	if wait, since := classOf(class).Wait, now.Sub(a.added[key]); since < wait {
+		return Troop{}, &WaitError{RetryAfter: wait - since}
 	}
 	if a.alive() >= a.config.MaxTroops {
 		return Troop{}, ErrFull
 	}
+	if class == ClassHeavy && a.aliveOf(ClassHeavy) >= maxHeavies {
+		return Troop{}, ErrClassFull
+	}
 	for other, at := range a.added {
-		if now.Sub(at) >= addCooldown {
+		if now.Sub(at) >= classOf(other.class).Wait {
 			delete(a.added, other)
 		}
 	}
-	a.added[address] = now
+	a.added[key] = now
 
-	return a.add(ClassGrunt, true).record(a.now), nil
+	return a.add(class, true).record(a.now), nil
+}
+
+func (a *Arena) aliveOf(class uint8) int {
+	n := 0
+	for _, p := range a.troops {
+		if p.alive && p.Class == class {
+			n++
+		}
+	}
+
+	return n
 }
 
 // MaxTroops is the cap on Gopherz troops alive at once.
