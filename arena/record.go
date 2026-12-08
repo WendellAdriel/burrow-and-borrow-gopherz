@@ -1,6 +1,7 @@
 package arena
 
 import (
+	"maps"
 	"slices"
 	"time"
 )
@@ -24,6 +25,9 @@ type Record struct {
 	// PeerProcess is the Crustaceanz process whose totals Stats holds, so a resumed battle can tell
 	// whether Crustaceanz restarted too.
 	PeerProcess string
+	// PeerReports are the latest stats of each Crustaceanz process on the battle, each with only
+	// its own totals, so a resumed battle adds them up again. Stats holds their sum.
+	PeerReports map[string]LinkStats
 	Finished    bool
 	// Partial is set when Crustaceanz's final stats never came, so its totals are the last heard.
 	Partial bool
@@ -82,6 +86,18 @@ func (r *reports) restore(s LinkStats) {
 	}
 }
 
+// restoreAll adds each process's saved stats, unless it has already reported since, and makes
+// latest the latest process when none has reported yet.
+func (r *reports) restoreAll(saved map[string]LinkStats, latest string) {
+	known := r.latest != ""
+	for _, s := range saved {
+		r.restore(s)
+	}
+	if !known {
+		r.latest = latest
+	}
+}
+
 // sum is the latest stats with the totals of every other process added, or nil before any.
 func (r *reports) sum() *LinkStats {
 	s, ok := r.byProcess[r.latest]
@@ -111,7 +127,7 @@ func (a *Arena) checkpoint(b Battle) {
 		return
 	}
 	a.battle.timeline = append(timeline, point(b, minute))
-	r := Record{Stats: b, Timeline: slices.Clone(a.battle.timeline), PeerProcess: a.peer.reports.latest}
+	r := Record{Stats: b, Timeline: slices.Clone(a.battle.timeline), PeerProcess: a.peer.reports.latest, PeerReports: maps.Clone(a.peer.reports.byProcess)}
 	a.saved = &r
 }
 
@@ -163,7 +179,7 @@ func (a *Arena) TakeRecords() []Record {
 		stats := withPeer(e.ours, e.reports.sum(), e.linked)
 		records = append(records, Record{
 			Stats: stats, Timeline: append(e.timeline, point(stats, 60)), PeerProcess: e.reports.latest,
-			Finished: true, Partial: !e.heard,
+			PeerReports: maps.Clone(e.reports.byProcess), Finished: true, Partial: !e.heard,
 		})
 
 		return true
@@ -189,9 +205,7 @@ func (a *Arena) Resume(r Record) bool {
 	}
 	e.ours = resumeOurs(r.Stats, e.ours)
 	e.timeline = mergeTimeline(r.Timeline, e.timeline)
-	if theirs, ok := savedPeer(r); ok {
-		e.reports.restore(theirs)
-	}
+	restorePeer(&e.reports, r)
 
 	return true
 }
@@ -237,9 +251,7 @@ func (a *Arena) resumeRunning(r Record) {
 	}
 	b.runtime = addRuntime(r.Stats.Runtime[FactionGopherz], b.runtime)
 	b.timeline = mergeTimeline(r.Timeline, b.timeline)
-	if theirs, ok := savedPeer(r); ok {
-		a.peer.reports.restore(theirs)
-	}
+	restorePeer(&a.peer.reports, r)
 }
 
 // resumeOurs adds a checkpoint's Gopherz side to an ended battle's.
@@ -283,6 +295,19 @@ func mergeTimeline(saved, later []Point) []Point {
 }
 
 // savedPeer is the Crustaceanz side of a checkpoint as the stats of the process that sent it.
+// restorePeer adds a checkpoint's Crustaceanz stats to the battle's reports: each process's own
+// when it has them, or else their sum as its latest process's, as checkpoints before them saved.
+func restorePeer(into *reports, r Record) {
+	if len(r.PeerReports) > 0 {
+		into.restoreAll(r.PeerReports, r.PeerProcess)
+
+		return
+	}
+	if theirs, ok := savedPeer(r); ok {
+		into.restore(theirs)
+	}
+}
+
 func savedPeer(r Record) (LinkStats, bool) {
 	theirs := LinkStats{
 		Type: "stats", Battle: r.Stats.ID, Process: r.PeerProcess,

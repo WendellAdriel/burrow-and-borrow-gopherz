@@ -144,6 +144,28 @@ func TestOnBootTheRunningBattleResumesAndAnEarlierOneIsClosed(t *testing.T) {
 	client.AssertDatabaseHas("battles", db.Values{"id": hour, "status": "finished", "partial": true, "winner": "crustaceanz"})
 }
 
+func TestABootedBattleGetsBackEachCrustaceanzProcesssOwnReport(t *testing.T) {
+	client := withDatabase(t)
+	running := record(hour, 3, 105, false)
+	running.PeerProcess = "p2"
+	running.PeerReports = map[string]arena.LinkStats{
+		"p1": {Process: "p1", Totals: arena.Totals{Kills: 100}},
+		"p2": {Process: "p2", Totals: arena.Totals{Kills: 5}},
+	}
+	if err := battles.New().Save(client.Context(), &war{id: hour, records: []arena.Record{running}}); err != nil {
+		t.Fatal(err)
+	}
+
+	booted := &war{id: hour}
+	if err := battles.New().Save(client.Context(), booted); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(booted.resumed) != 1 || booted.resumed[0].PeerReports["p1"].Totals.Kills != 100 || booted.resumed[0].PeerReports["p2"].Totals.Kills != 5 {
+		t.Fatalf("resumed %+v, want both processes' own reports back", booted.resumed)
+	}
+}
+
 func TestTheHistoryShowsEachBattlesArenaAndTheRecordOnEveryArena(t *testing.T) {
 	client := withDatabase(t)
 	// From 16:00 the hours fight on snow, swamp, ruins, forest, desert, then snow again.

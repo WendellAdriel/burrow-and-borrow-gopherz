@@ -239,3 +239,25 @@ func TestResumingACheckpointKeepsPerClassTotalsAndAcesOfBothSides(t *testing.T) 
 		t.Fatalf("our ace %+v, want the saved heavy Gopher though the saved overall Ace was a Crab", stats.Ace)
 	}
 }
+
+func TestAResumedBattleKeepsTheTotalsOfACrustaceanzProcessThatReportsAgain(t *testing.T) {
+	a := newArena(t, 0)
+	a.mu.Lock()
+	a.heard(peerStats(a, "p1", 100, false))
+	a.heard(peerStats(a, "p2", 5, false))
+	a.checkpoint(a.merged())
+	saved := *a.saved
+	a.mu.Unlock()
+
+	restarted := newArena(t, 0)
+	if !restarted.Resume(saved) {
+		t.Fatal("the restarted arena did not take its running battle's checkpoint")
+	}
+	restarted.mu.Lock()
+	defer restarted.mu.Unlock()
+	restarted.heard(peerStats(restarted, "p2", 6, false))
+
+	if got := restarted.merged().Factions[FactionCrustaceanz].Kills; got != 106 {
+		t.Fatalf("%d Crustaceanz kills, want p1's 100 plus p2's latest 6", got)
+	}
+}

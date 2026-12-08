@@ -38,6 +38,7 @@ type Row struct {
 	CrustaceanzKills int
 	Partial          bool
 	PeerProcess      string
+	PeerReports      *db.JSON[map[string]arena.LinkStats]
 	Stats            db.JSON[arena.Battle]
 	Timeline         db.JSON[[]arena.Point]
 }
@@ -132,6 +133,9 @@ func (s *Store) resume(ctx context.Context, war Battlefield) error {
 			continue
 		}
 		r := arena.Record{Stats: row.Stats.V, Timeline: row.Timeline.V, PeerProcess: row.PeerProcess}
+		if row.PeerReports != nil {
+			r.PeerReports = row.PeerReports.V
+		}
 		if war.Resume(r) {
 			s.merged[row.ID] = true
 
@@ -209,7 +213,7 @@ func save(ctx context.Context, r arena.Record) error {
 		"id": id, "arena": name, "started_at": time.Unix(id, 0).UTC(), "ended_at": nil, "status": running, "winner": nil,
 		"gopherz_kills":     r.Stats.Factions[arena.FactionGopherz].Kills,
 		"crustaceanz_kills": r.Stats.Factions[arena.FactionCrustaceanz].Kills,
-		"partial":           r.Partial, "peer_process": r.PeerProcess,
+		"partial":           r.Partial, "peer_process": r.PeerProcess, "peer_reports": db.NewJSON(r.PeerReports),
 		"stats": db.NewJSON(r.Stats), "timeline": db.NewJSON(r.Timeline),
 	}
 	if r.Timeline == nil {
