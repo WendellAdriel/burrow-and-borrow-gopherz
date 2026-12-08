@@ -446,16 +446,19 @@ func (s *powerUp) take(now float64) {
 }
 
 // spawnBullet fires one of our troops' bullets and sends it to the peer, which decides its hits on
-// Crustaceanz. The caller holds the write lock.
+// Crustaceanz. A Goroutine Burst bullet flies as a Grunt's whatever the shooter's class, so a
+// Sniper or Heavy burst is no stronger than a Grunt's. The caller holds the write lock.
 func (a *Arena) spawnBullet(p *Fighter, x, y, angle float64, burst bool) {
 	a.nextBullet++
 	flags := p.flags(a.now)
-	a.bullets = append(a.bullets, bullet{id: a.nextBullet, shooter: p.ID, class: p.Class, flags: flags, x: x, y: y, angle: angle})
-	a.battle.totals.Shots++
+	class := p.Class
 	if burst {
+		class = ClassGrunt
 		a.battle.bursts[a.nextBullet] = a.now + burstMemory
 	}
-	a.emit(Event{Type: EventBullet, BulletID: a.nextBullet, ShooterID: p.ID, X: x, Y: y, Angle: angle, Class: p.Class, Flags: flags})
+	a.bullets = append(a.bullets, bullet{id: a.nextBullet, shooter: p.ID, class: class, flags: flags, x: x, y: y, angle: angle})
+	a.battle.totals.Shots++
+	a.emit(Event{Type: EventBullet, BulletID: a.nextBullet, ShooterID: p.ID, X: x, Y: y, Angle: angle, Class: class, Flags: flags})
 }
 
 // moveBullets flies every bullet one step. A bullet stops at the first obstacle or the arena's

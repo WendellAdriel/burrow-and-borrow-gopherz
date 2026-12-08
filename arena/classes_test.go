@@ -245,6 +245,37 @@ func TestOurBulletsTellThePeerTheirClassAndFlags(t *testing.T) {
 	}
 }
 
+func TestASnipersGoroutineBurstFliesAsGruntBullets(t *testing.T) {
+	a := newArena(t, 0)
+	p := placeAs(t, a, ClassSniper, lane[0], lane[1])
+	link(t, a)
+	p.SetInput(Input{Fire: true, Special: true})
+
+	run(a, 0.05)
+
+	snipers, grunts := 0, 0
+	for _, b := range sent(a, EventBullet) {
+		switch b.Class {
+		case ClassSniper:
+			snipers++
+		case ClassGrunt:
+			grunts++
+		}
+	}
+	if snipers != 1 || grunts != burstBullets {
+		t.Fatalf("%d sniper and %d grunt bullets, want 1 and %d", snipers, grunts, burstBullets)
+	}
+	stored := 0
+	for _, b := range a.bullets {
+		if b.class == ClassGrunt {
+			stored++
+		}
+	}
+	if stored != burstBullets {
+		t.Fatalf("%d grunt bullets stored, want %d so their range matches the peer's", stored, burstBullets)
+	}
+}
+
 func TestAMedicWalksToAHurtAllyAndASniperKeepsItsDistance(t *testing.T) {
 	a := newArena(t, 0)
 	medic := placeAs(t, a, ClassMedic, lane[0], lane[1])
