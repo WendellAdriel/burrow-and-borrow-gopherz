@@ -193,7 +193,7 @@ func TestFireRateIsEnforcedAndShotsCounted(t *testing.T) {
 	}
 }
 
-func TestGoroutineBurstFiresTwelveBulletsEveryFifteenSeconds(t *testing.T) {
+func TestGoroutineBurstFiresEightBulletsEveryFifteenSeconds(t *testing.T) {
 	a := newArena(t, 0)
 	p := place(t, a, open[0], open[1])
 	p.SetInput(Input{Special: true})
@@ -226,11 +226,11 @@ func TestGoroutineBurstFansItsBulletsEvenlyAcrossSixtyDegreesOfTheAim(t *testing
 		offsets = append(offsets, math.Remainder(b.angle-aim, 2*math.Pi))
 	}
 	slices.Sort(offsets)
-	if len(offsets) != 12 {
-		t.Fatalf("%d bullets, want 12", len(offsets))
+	if len(offsets) != 8 {
+		t.Fatalf("%d bullets, want 8", len(offsets))
 	}
 	for i, off := range offsets {
-		if want := -math.Pi/6 + float64(i)*math.Pi/33; math.Abs(off-want) > 1e-9 {
+		if want := -math.Pi/6 + float64(i)*math.Pi/21; math.Abs(off-want) > 1e-9 {
 			t.Fatalf("bullet %d is %.4f rad off the aim, want %.4f", i, off, want)
 		}
 	}
@@ -507,7 +507,7 @@ func TestHitsKillsAndBurstKillsReportedByThePeerAreCounted(t *testing.T) {
 
 	got := a.battle.totals
 	if got.Shots != burstBullets+1 || got.Hits != 2 || got.Kills != 2 || got.SpecialEffect != 1 || got.Specials != 1 {
-		t.Fatalf("totals %+v, want 13 shots, 2 hits, 2 kills, 1 Burst kill, 1 special, and nothing for the last hour's shooter", got)
+		t.Fatalf("totals %+v, want 9 shots, 2 hits, 2 kills, 1 Burst kill, 1 special, and nothing for the last hour's shooter", got)
 	}
 }
 
