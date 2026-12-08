@@ -10,6 +10,11 @@ This is the Gopherz game server for Burrow & Borrow, a Laravel for Go applicatio
 - `services/` — Application services built in `services.New` and accessed via `services.From(ctx)`.
 - `tests/feature/` — Feature tests using `tests.New(t)`, and WebSocket tests against `tests.Server(t, overrides)`.
 
+## Game rules
+
+- The rules live in `protocol/PROTOCOL.md` and both servers implement them. A rule change lands in the client's `protocol/`, then in both engines with mirrored tests (`arena/*_test.go` in Gopherz, `src/arena/tests.rs` in Crustaceanz), so the two servers never disagree.
+- The five maps in `protocol/maps/` come from the client's `scripts/generate-map.mjs`. Regenerate them with `make map` there rather than editing them.
+
 ## Commands
 
 - Run every check CI runs: `make check` (golangci-lint fmt and run, gohawk, `go mod verify`, tests, govulncheck); `make test-race` runs the tests with the race detector
