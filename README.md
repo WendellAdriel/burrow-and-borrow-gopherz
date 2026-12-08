@@ -2,7 +2,7 @@
 
 # Burrow & Borrow: Gopherz
 
-The Gopherz server of [Burrow & Borrow](https://github.com/WendellAdriel/burrow-and-borrow), Total War between Go and Rust. This [Laravel for Go](https://laravel.com/go) app runs every gopher. Its peer, [burrow-and-borrow-crustaceanz](https://github.com/WendellAdriel/burrow-and-borrow-crustaceanz), runs the crabs on Laravel for Rust, and both fight on one battlefield that people watch.
+The Gopherz server of [Burrow & Borrow](https://github.com/WendellAdriel/burrow-and-borrow), Total War between Go and Rust. This [Laravel Go](https://laravel.com/go) app runs every gopher. Its peer, [burrow-and-borrow-crustaceanz](https://github.com/WendellAdriel/burrow-and-borrow-crustaceanz), runs the crabs on Laravel Rust, and both fight on one battlefield that people watch.
 
 Watch it at **https://burrow-and-borrow.laravel.cloud**. Opening this server's own URL redirects there.
 

@@ -1,6 +1,6 @@
-# Laravel for Go Application
+# Laravel Go Application
 
-This is the Gopherz game server for Burrow & Borrow, a Laravel for Go application with no frontend. The Burrow & Borrow client (`WendellAdriel/burrow-and-borrow`) hosts the watch page and the history, and connects here over WebSockets. This server links to the Crustaceanz server (`WendellAdriel/burrow-and-borrow-crustaceanz`) so both factions fight on one battlefield.
+This is the Gopherz game server for Burrow & Borrow, a Laravel Go application with no frontend. The Burrow & Borrow client (`WendellAdriel/burrow-and-borrow`) hosts the watch page and the history, and connects here over WebSockets. This server links to the Crustaceanz server (`WendellAdriel/burrow-and-borrow-crustaceanz`) so both factions fight on one battlefield.
 
 ## Project Layout
 
@@ -22,7 +22,7 @@ This is the Gopherz game server for Burrow & Borrow, a Laravel for Go applicatio
 
 ## Conventions
 
-- Check the installed framework docs first. Never guess Laravel for Go APIs from Laravel PHP or other Go frameworks—use the `writing-laravel-go-apps` skill to locate and read the exact Markdown docs for the installed `go.laravel.com` version.
+- Check the installed framework docs first. Never guess Laravel Go APIs from Laravel PHP or other Go frameworks—use the `writing-laravel-go-apps` skill to locate and read the exact Markdown docs for the installed `go.laravel.com` version.
 - Check sibling files before adding new code and match the application's existing patterns. Be disciplined about creating new folders—organize cleanly by domain, keep a model's authorization policy alongside the model (or in `policies/` if the project uses one), and group small sets of events or listeners together rather than splitting every type into its own file.
 - Keep handlers lean and resource-oriented, using standard CRUD actions (`Index`, `Show`, `Create`, `Store`, `Edit`, `Update`, `Destroy`). When an operation doesn't fit those verbs, create a focused sub-resource handler package rather than adding custom verb functions to an existing resource.
 - Write expressive, direct, idiomatic Go. Favor clear domain names, short cohesive functions, and shallow structure over layers of indirection (no speculative repositories or abstract wrappers). Use comments sparingly—only for a non-obvious *why*, never to narrate what the code does.
