@@ -15,7 +15,7 @@ Watch it at **https://burrow-and-borrow.laravel.cloud**. Opening this server's o
 - **The link.** This server dials `PEER_URL` (the Crustaceanz `/link` socket) with `ARENA_LINK_SECRET` as a bearer token. Each side sends a binary `tick` 20 times a second with its own troops and events, and its battle totals once a second. Gopherz decides hits on gophers and counts hits by gophers.
 - **Battle history.** This server sees both factions, so it keeps the history. It saves the running battle every minute and the finished one at the hour, once Crustaceanz's final totals arrive or 5 s pass. After a restart it resumes the running battle from its last checkpoint. Each battle is saved with its arena. `GET /battles` lists finished battles with the Go vs Rust record on every arena, and `GET /battles/{id}` returns one with its stats and timeline.
 - **The protocol.** [`protocol/`](protocol) is a copy of the client repo's protocol folder: the spec, the five shared maps, and golden vectors the codecs are tested against. Update it with `make protocol-sync` from a sibling checkout of the client repo. Never edit it by hand.
-- **Stats.** `/stats` returns the battle so far: both factions' totals, the heroes, both servers' meters, and the link's round trip. `./app link:probe --pings 50` measures the link from a deployed instance.
+- **Stats.** `/stats` returns the battle so far: both factions' totals, the heroes, both servers' meters, and the link's round trip. `./app link:probe --pings 50` measures the link from a deployed instance. `./app battles:clear --force` empties the history and the record on every arena, keeping the running battle, so a balance change starts from a fresh record.
 
 ## Benchmarks
 

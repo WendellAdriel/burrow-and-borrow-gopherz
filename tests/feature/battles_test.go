@@ -91,6 +91,26 @@ func TestFinishedBattlesAreSavedWithTheirWinnerAndServed(t *testing.T) {
 	client.Get("/battles/nope").AssertStatus(http.StatusNotFound)
 }
 
+func TestClearingTheHistoryDeletesFinishedBattlesAndKeepsTheRunningOne(t *testing.T) {
+	client := withDatabase(t)
+	w := &war{id: hour + 7200, records: []arena.Record{
+		record(hour, 12, 9, true), record(hour+3600, 3, 8, true), record(hour+7200, 1, 0, false),
+	}}
+	if err := battles.New().Save(client.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Command("battles:clear").AssertFailed()
+	client.AssertDatabaseCount("battles", 3)
+
+	client.Command("battles:clear --force").AssertSuccessful().AssertOutputContains("Deleted 2 finished battles")
+	client.AssertDatabaseCount("battles", 1)
+	client.AssertDatabaseHas("battles", db.Values{"id": hour + 7200, "status": "running"})
+	client.Get("/battles").
+		AssertJSONMissingPath("battles.0").
+		AssertJSONPath("arenas."+arena.ArenaFor(hour)+".gopherz", 0)
+}
+
 func TestTheHistoryPagesTwentyBattlesAtATime(t *testing.T) {
 	client := withDatabase(t)
 	w := &war{id: hour + 21*3600}

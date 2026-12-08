@@ -187,6 +187,17 @@ func Records(ctx context.Context) (map[string]Record, error) {
 	return records, nil
 }
 
+// Clear deletes every finished battle, which empties the history and the record on every arena,
+// and reports how many it deleted. The running battle keeps its checkpoint.
+func Clear(ctx context.Context) (int64, error) {
+	deleted, err := db.Table("battles").WhereEq("status", finished).Delete(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("battles: clear the finished battles: %w", err)
+	}
+
+	return deleted, nil
+}
+
 func save(ctx context.Context, r arena.Record) error {
 	id := r.Stats.ID
 	// A record with no arena, such as a hand-made one, takes its hour's.
