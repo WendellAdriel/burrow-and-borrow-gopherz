@@ -23,7 +23,7 @@ const (
 	bulletSpeed = 900.0
 
 	specialCooldown = 15.0
-	burstBullets    = 8
+	burstBullets    = 7
 	// burstSpread is the fan, in radians, Goroutine Burst fires around the aim.
 	burstSpread = math.Pi / 3
 
