@@ -148,7 +148,7 @@ func newClasses(a *Arena, after uint32) []uint8 {
 }
 
 func TestTheClassRotationContinuesThroughRefillsAndRestartsEachBattle(t *testing.T) {
-	a, c := newArenaAt(t, 20, time.Date(2026, 12, 7, 16, 59, 0, 0, time.UTC))
+	a, c := newArenaAt(t, 20, time.Date(2026, 12, 7, 14, 59, 0, 0, time.UTC))
 	run(a, 0.05)
 	a.mu.Lock()
 	last := a.nextID
@@ -269,7 +269,7 @@ func TestAMedicWalksToAHurtAllyAndASniperKeepsItsDistance(t *testing.T) {
 }
 
 func TestEachClassWaitsItsOwnTimePerAddress(t *testing.T) {
-	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 16, 30, 0, 0, time.UTC))
+	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 14, 30, 0, 0, time.UTC))
 	a.config.MaxTroops = 100
 	for _, class := range []uint8{ClassGrunt, ClassHeavy, ClassScout, ClassSniper, ClassMedic} {
 		troop, err := a.Reinforce("10.0.0.1", class)
@@ -289,7 +289,7 @@ func TestEachClassWaitsItsOwnTimePerAddress(t *testing.T) {
 }
 
 func TestASideFieldsAtMostTwentyHeaviesAndARefusedAddStartsNoWait(t *testing.T) {
-	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 16, 30, 0, 0, time.UTC))
+	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 14, 30, 0, 0, time.UTC))
 	a.config.MaxTroops = 100
 	for i := range 20 {
 		if _, err := a.Reinforce(fmt.Sprintf("10.0.0.%d", i), ClassHeavy); err != nil {

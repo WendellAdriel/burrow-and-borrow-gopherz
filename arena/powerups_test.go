@@ -160,7 +160,7 @@ func TestARicochetBulletBouncesOnceAtTheMirroredAngle(t *testing.T) {
 }
 
 func TestTheAirdropLandsEveryTenMinutesAndTheSidesTakeTurnsOwningIt(t *testing.T) {
-	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 16, 0, 0, 0, time.UTC))
+	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC))
 	link(t, a)
 	run(a, 0.05)
 

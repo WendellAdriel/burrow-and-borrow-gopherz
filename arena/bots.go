@@ -81,7 +81,7 @@ func (a *Arena) fight(bot *Fighter) (Input, bool) {
 		}
 	}
 
-	if nearest < class.Sight {
+	if nearest < a.sight(class) {
 		input := Input{Fire: true, Special: crowd >= burstCrowd, AimAngle: aim, MoveAngle: aim, MovePower: 255}
 		if nearest < class.KeepAway {
 			input.MoveAngle = aim + math.Pi/2
@@ -103,7 +103,8 @@ func (a *Arena) fight(bot *Fighter) (Input, bool) {
 // nearestHurtAlly heads for the closest ally in sight short of its HP, unless already within
 // medicFollow of it.
 func (a *Arena) nearestHurtAlly(bot *Fighter) (float64, bool) {
-	best, heading := classOf(bot.Class).Sight, 0.0
+	sight := a.sight(classOf(bot.Class))
+	best, heading := sight, 0.0
 	for _, ally := range a.troops {
 		if ally == bot || !ally.alive || ally.hp >= classOf(ally.Class).HP {
 			continue
@@ -113,7 +114,22 @@ func (a *Arena) nearestHurtAlly(bot *Fighter) (float64, bool) {
 		}
 	}
 
-	return heading, best < classOf(bot.Class).Sight && best > medicFollow
+	return heading, best < sight && best > medicFollow
+}
+
+// sight is how far a bot of the class sees enemies and allies, halved in fog and sandstorms. The
+// caller holds a lock.
+func (a *Arena) sight(class Class) float64 {
+	if a.world.Fog || a.sandstorm() {
+		return class.Sight * hazeSight
+	}
+
+	return class.Sight
+}
+
+// sandstorm reports whether the desert's sandstorm blows now, by the wall clock.
+func (a *Arena) sandstorm() bool {
+	return a.world.Sandstorm && math.Mod(a.seconds(), stormEvery) < stormFor
 }
 
 // nearestPowerUp heads for the closest waiting power-up within powerUpReach, on either half.

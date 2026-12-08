@@ -95,8 +95,10 @@ type Lead struct {
 // Battle is the battle so far, sent to viewers, served by GET /stats, and saved when it ends. The
 // peer's meter and the RTT are left out while the link is down.
 type Battle struct {
-	ID                   int64               `json:"id"`
-	Arena                string              `json:"arena"`
+	ID    int64  `json:"id"`
+	Arena string `json:"arena"`
+	// Sandstorm is set while the desert's sandstorm blows.
+	Sandstorm            bool                `json:"sandstorm"`
 	Airdrop              *Airdrop            `json:"airdrop"`
 	StartedAt            string              `json:"startedAt"`
 	EndsAt               string              `json:"endsAt"`

@@ -43,6 +43,16 @@ const (
 	// healRange and healRate: a Medic heals every other ally this close by this many HP a second.
 	healRange = 150.0
 	healRate  = 5.0
+
+	// iceGrip is how much of the gap to its wanted velocity a troop on ice closes a second.
+	iceGrip = 2.0
+	// waterSlow is a troop's speed in water, as a share of its speed.
+	waterSlow = 0.5
+	// hazeSight is bot sight in fog or a sandstorm, as a share of the class's sight.
+	hazeSight = 0.5
+	// A sandstorm blows for stormFor seconds of every stormEvery, from the start of the battle.
+	stormEvery = 300.0
+	stormFor   = 120.0
 )
 
 // baseRotation is the classes base troops take in turn, restarting each battle: 60% grunts and

@@ -29,6 +29,7 @@ type Battlefield interface {
 // Row is a battle in the battles table.
 type Row struct {
 	ID               int64
+	Arena            string
 	StartedAt        time.Time
 	EndedAt          *time.Time
 	Status           string
@@ -44,6 +45,7 @@ type Row struct {
 // Summary is a finished battle in the history list.
 type Summary struct {
 	ID        int64                 `json:"id"`
+	Arena     string                `json:"arena"`
 	StartedAt time.Time             `json:"startedAt"`
 	EndedAt   *time.Time            `json:"endedAt"`
 	Winner    *string               `json:"winner"`
@@ -60,7 +62,7 @@ type Detail struct {
 
 func (r Row) Summary() Summary {
 	return Summary{
-		ID: r.ID, StartedAt: r.StartedAt, EndedAt: r.EndedAt, Winner: r.Winner, Partial: r.Partial,
+		ID: r.ID, Arena: r.Arena, StartedAt: r.StartedAt, EndedAt: r.EndedAt, Winner: r.Winner, Partial: r.Partial,
 		Kills: map[arena.Faction]int{arena.FactionGopherz: r.GopherzKills, arena.FactionCrustaceanz: r.CrustaceanzKills},
 	}
 }
@@ -144,10 +146,56 @@ func (s *Store) resume(ctx context.Context, war Battlefield) error {
 	return nil
 }
 
+// Record is how many battles each side won, and how many were drawn, on one arena.
+type Record struct {
+	Gopherz     int `json:"gopherz"`
+	Crustaceanz int `json:"crustaceanz"`
+	Draws       int `json:"draws"`
+}
+
+// Records counts the finished battles' winners on every arena, with zeros for an arena not fought
+// on yet.
+func Records(ctx context.Context) (map[string]Record, error) {
+	type tally struct {
+		Arena   string
+		Winner  string
+		Battles int
+	}
+	tallies, err := db.Table("battles").Select("arena", "winner").SelectRaw("count(*) as battles").
+		WhereEq("status", finished).GroupBy("arena", "winner").Get[tally](ctx)
+	if err != nil {
+		return nil, fmt.Errorf("battles: count the winners per arena: %w", err)
+	}
+
+	records := make(map[string]Record, len(arena.Arenas))
+	for _, name := range arena.Arenas {
+		records[name] = Record{}
+	}
+	for _, t := range tallies {
+		r := records[t.Arena]
+		switch t.Winner {
+		case string(arena.FactionGopherz):
+			r.Gopherz += t.Battles
+		case string(arena.FactionCrustaceanz):
+			r.Crustaceanz += t.Battles
+		default:
+			r.Draws += t.Battles
+		}
+		records[t.Arena] = r
+	}
+
+	return records, nil
+}
+
 func save(ctx context.Context, r arena.Record) error {
 	id := r.Stats.ID
+	// A record with no arena, such as a hand-made one, takes its hour's.
+	name := r.Stats.Arena
+	if name == "" {
+		name = arena.ArenaFor(id)
+	}
 	values := db.Values{
-		"id": id, "started_at": time.Unix(id, 0).UTC(), "ended_at": nil, "status": running, "winner": nil,
+		"id": id, "arena": name, "started_at": time.Unix(id, 0).UTC(), "ended_at": nil, "status": running, "winner": nil,
 		"gopherz_kills":     r.Stats.Factions[arena.FactionGopherz].Kills,
 		"crustaceanz_kills": r.Stats.Factions[arena.FactionCrustaceanz].Kills,
 		"partial":           r.Partial, "peer_process": r.PeerProcess,

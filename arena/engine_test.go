@@ -9,6 +9,7 @@ import (
 	"time"
 )
 
+// Tests run at 14:00 to 15:00 UTC on 2026-12-07 unless they say otherwise, the forest's hour.
 // Expected numbers come from the war rules: radius 20, speed 260/s, bullets 900/s for 900 units,
 // 20 damage, a shot every 250 ms (125 ms with Rapid Fire), a 15 s special cooldown, and no
 // respawns. Spots come from protocol/maps/forest.json: the lane along y 200 from x 500 to 1600 is clear,
@@ -37,7 +38,7 @@ func (c *clock) Now() time.Time { return c.now }
 
 func newArena(t *testing.T, base int) *Arena {
 	t.Helper()
-	a, _ := newArenaAt(t, base, time.Date(2026, 12, 7, 16, 30, 0, 0, time.UTC))
+	a, _ := newArenaAt(t, base, time.Date(2026, 12, 7, 14, 30, 0, 0, time.UTC))
 
 	return a
 }
@@ -344,7 +345,7 @@ func TestBaseTroopsTopTheSideUpToTwentyWithoutRespawning(t *testing.T) {
 }
 
 func TestReinforcementsStopAtTheCapAndWaitASecondPerAddress(t *testing.T) {
-	a, c := newArenaAt(t, 3, time.Date(2026, 12, 7, 16, 30, 0, 0, time.UTC))
+	a, c := newArenaAt(t, 3, time.Date(2026, 12, 7, 14, 30, 0, 0, time.UTC))
 	run(a, 0.05)
 
 	for _, address := range []string{"10.0.0.1", "10.0.0.2"} {
@@ -384,7 +385,7 @@ func TestReinforcementsStopAtTheCapAndWaitASecondPerAddress(t *testing.T) {
 }
 
 func TestEveryHourANewBattleStartsFromTwentyTroops(t *testing.T) {
-	a, c := newArenaAt(t, 20, time.Date(2026, 12, 7, 16, 59, 59, 0, time.UTC))
+	a, c := newArenaAt(t, 20, time.Date(2026, 12, 7, 14, 59, 59, 0, time.UTC))
 	a.Step()
 	old := place(t, a, lane[0], lane[1])
 	s := link(t, a)
@@ -409,7 +410,7 @@ func TestEveryHourANewBattleStartsFromTwentyTroops(t *testing.T) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if want := time.Date(2026, 12, 7, 17, 0, 0, 0, time.UTC).Unix(); a.battle.id != want {
+	if want := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC).Unix(); a.battle.id != want {
 		t.Fatalf("battle %d, want %d", a.battle.id, want)
 	}
 	if _, ok := a.troops[old.ID]; ok || a.alive() != 20 || a.battle.totals.Kills != 0 || a.battle.totals.Fielded != 20 {
@@ -418,7 +419,7 @@ func TestEveryHourANewBattleStartsFromTwentyTroops(t *testing.T) {
 }
 
 func TestTheAceCountsFromTheHourAndKeepsKillsLandedAfterItDied(t *testing.T) {
-	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 16, 30, 0, 0, time.UTC))
+	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 14, 30, 0, 0, time.UTC))
 	first := place(t, a, lane[0], lane[1])
 	second := place(t, a, lane[0]+100, lane[1])
 

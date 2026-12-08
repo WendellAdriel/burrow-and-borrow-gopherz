@@ -12,12 +12,12 @@ func peerStats(a *Arena, process string, kills int, final bool) LinkStats {
 // endHour rolls the arena over to the next battle and returns the clock.
 func endHour(t *testing.T, a *Arena, c *clock) {
 	t.Helper()
-	c.now = time.Date(2026, 12, 7, 17, 0, 0, 0, time.UTC)
+	c.now = time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
 	a.Step()
 }
 
 func TestAFinishedBattleWaitsForTheFinalStatsThenSavesTheWinner(t *testing.T) {
-	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 16, 59, 0, 0, time.UTC))
+	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 14, 59, 0, 0, time.UTC))
 	a.mu.Lock()
 	a.heard(peerStats(a, "p1", 3, false))
 	a.battle.totals.Kills = 5
@@ -45,7 +45,7 @@ func TestAFinishedBattleWaitsForTheFinalStatsThenSavesTheWinner(t *testing.T) {
 }
 
 func TestWithoutFinalStatsWithinFiveSecondsTheBattleSavesPartial(t *testing.T) {
-	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 16, 59, 0, 0, time.UTC))
+	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 14, 59, 0, 0, time.UTC))
 	a.mu.Lock()
 	a.heard(peerStats(a, "p1", 3, false))
 	a.battle.totals.Kills = 3
@@ -79,7 +79,7 @@ func TestANewCrustaceanzProcessCarriesTheEarlierTotalsOver(t *testing.T) {
 }
 
 func TestEveryMinuteAddsOneTimelinePointAndACheckpoint(t *testing.T) {
-	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 16, 30, 10, 0, time.UTC))
+	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 14, 30, 10, 0, time.UTC))
 	if err := a.Measure(); err != nil {
 		t.Fatal(err)
 	}
@@ -150,11 +150,11 @@ func TestResumingAfterTheNewCrustaceanzProcessReportedCountsEachProcessOnce(t *t
 }
 
 func TestTwoBattlesEndingBeforeASaveAreBothKept(t *testing.T) {
-	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 16, 59, 0, 0, time.UTC))
+	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 14, 59, 0, 0, time.UTC))
 	first := a.BattleID()
 	endHour(t, a, c)
 	second := a.BattleID()
-	c.now = time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
+	c.now = time.Date(2026, 12, 7, 16, 0, 0, 0, time.UTC)
 	a.Step()
 	c.now = c.now.Add(finalWait)
 
@@ -165,7 +165,7 @@ func TestTwoBattlesEndingBeforeASaveAreBothKept(t *testing.T) {
 }
 
 func TestACheckpointResumesIntoTheBattleThatEndedSinceTheRestart(t *testing.T) {
-	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 16, 59, 0, 0, time.UTC))
+	a, c := newArenaAt(t, 0, time.Date(2026, 12, 7, 14, 59, 0, 0, time.UTC))
 	ended := a.BattleID()
 	a.mu.Lock()
 	a.battle.totals.Kills = 1

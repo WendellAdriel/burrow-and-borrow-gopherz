@@ -43,6 +43,22 @@ type Spot struct {
 	Y float64 `json:"y"`
 }
 
+const (
+	zoneIce   = "ice"
+	zoneWater = "water"
+)
+
+// zoneAt is the kind of terrain zone at the point, or "" for plain ground.
+func (m *Map) zoneAt(x, y float64) string {
+	for _, z := range m.Zones {
+		if x >= z.X && x <= z.X+z.W && y >= z.Y && y <= z.Y+z.H {
+			return z.Kind
+		}
+	}
+
+	return ""
+}
+
 // Arenas are the battlefields in the order battles take them, one per UTC hour.
 var Arenas = []string{"forest", "desert", "snow", "swamp", "ruins"}
 
@@ -96,7 +112,7 @@ func LoadMap(arena string) (Map, error) {
 		}
 	}
 	for i, z := range m.Zones {
-		if z.Kind != "ice" && z.Kind != "water" {
+		if z.Kind != zoneIce && z.Kind != zoneWater {
 			return Map{}, fmt.Errorf("zone %d has unknown kind %q", i, z.Kind)
 		}
 	}

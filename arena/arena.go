@@ -142,19 +142,14 @@ type powerUp struct {
 	respawnAt float64
 }
 
-// New creates the battlefield from the shared map. Troops arrive on the first step.
+// New creates the battlefield on the arena of the running hour. Troops arrive on the first step.
 func New(config Config) *Arena {
-	world, err := LoadMap("forest")
-	if err != nil {
-		panic("arena: protocol/maps/forest.json is invalid: " + err.Error())
-	}
 	if config.Now == nil {
 		config.Now = time.Now
 	}
 
 	a := &Arena{
 		config:  config,
-		world:   world,
 		troops:  make(map[uint32]*Fighter),
 		viewers: make(map[*viewer]struct{}),
 		added:   make(map[adder]time.Time),
@@ -163,20 +158,37 @@ func New(config Config) *Arena {
 	a.meter.measuredAt, a.meter.cpuTime = time.Now(), processCPUTime()
 	a.process = strconv.FormatUint(rand.Uint64(), 16)
 	a.battle = newBattle(a.hour())
+	if err := a.load(ArenaFor(a.battle.id)); err != nil {
+		panic("arena: protocol/maps is invalid: " + err.Error())
+	}
+	a.forget()
 
+	return a
+}
+
+// load makes the arena's map the battlefield, with every power-up spot waiting: ours, and the
+// peer's while the link is up, since its battle starts the same way. The caller holds the write
+// lock.
+func (a *Arena) load(arena string) error {
+	world, err := LoadMap(arena)
+	if err != nil {
+		return err
+	}
+	a.world = world
+	a.powerUps, a.peer.powerUps = a.powerUps[:0], a.peer.powerUps[:0]
 	for _, spot := range world.PowerUps {
-		p := powerUp{id: spot.ID, kind: powerUpKinds[spot.Kind], x: spot.X, y: spot.Y, waiting: spot.ID%2 == 0}
+		p := powerUp{id: spot.ID, kind: powerUpKinds[spot.Kind], x: spot.X, y: spot.Y, waiting: true}
 		if spot.ID%2 == 0 {
 			a.powerUps = append(a.powerUps, p)
 		} else {
+			p.waiting = a.linked()
 			a.peer.powerUps = append(a.peer.powerUps, p)
 		}
 	}
 	a.powerUps = append(a.powerUps, powerUp{id: airdropGopherz, respawnAt: math.Inf(1)})
 	a.peer.powerUps = append(a.peer.powerUps, powerUp{id: airdropCrustaceanz, respawnAt: math.Inf(1)})
-	a.forget()
 
-	return a
+	return nil
 }
 
 // Close stops every troop goroutine and the link.
@@ -318,12 +330,28 @@ func (a *Arena) update(p *Fighter, dt float64) bool {
 
 	class := classOf(p.Class)
 	input := p.Input()
-	if input.MovePower > 0 {
-		speed := class.Speed * float64(input.MovePower) / 255
-		if active(a.now, p.speedUntil) {
-			speed *= speedBoost
+	speed := class.Speed * float64(input.MovePower) / 255
+	if active(a.now, p.speedUntil) {
+		speed *= speedBoost
+	}
+	zone := a.world.zoneAt(p.x, p.y)
+	if zone == zoneWater {
+		speed *= waterSlow
+	}
+	wantX, wantY := math.Cos(input.MoveAngle)*speed, math.Sin(input.MoveAngle)*speed
+	if zone == zoneIce {
+		grip := min(iceGrip*dt, 1)
+		p.vx, p.vy = p.vx+(wantX-p.vx)*grip, p.vy+(wantY-p.vy)*grip
+	} else {
+		p.vx, p.vy = wantX, wantY
+	}
+	if p.vx != 0 || p.vy != 0 {
+		fromX, fromY := p.x, p.y
+		p.x, p.y = a.world.push(p.x+p.vx*dt, p.y+p.vy*dt, class.Radius)
+		// On ice a wall takes the speed it stops, so the troop slides along it instead of pressing on.
+		if zone == zoneIce && dt > 0 {
+			p.vx, p.vy = (p.x-fromX)/dt, (p.y-fromY)/dt
 		}
-		p.x, p.y = a.world.push(p.x+math.Cos(input.MoveAngle)*speed*dt, p.y+math.Sin(input.MoveAngle)*speed*dt, class.Radius)
 	}
 	p.angle = input.AimAngle
 
@@ -584,6 +612,9 @@ func (a *Arena) endBattle(next int64) {
 	a.bullets = a.bullets[:0]
 	a.battle = newBattle(next)
 	a.peer.reports = reports{}
+	if err := a.load(ArenaFor(next)); err != nil {
+		panic("arena: protocol/maps is invalid: " + err.Error())
+	}
 }
 
 func factionOf(id uint32) uint8 {

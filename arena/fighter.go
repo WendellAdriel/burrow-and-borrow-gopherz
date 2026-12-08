@@ -21,7 +21,9 @@ type Fighter struct {
 	Class         uint8
 	Reinforcement bool
 
-	x, y, angle    float64
+	x, y, angle float64
+	// vx and vy are the troop's velocity, which ice only changes slowly.
+	vx, vy         float64
 	hp             uint8
 	alive          bool
 	bornAt         float64

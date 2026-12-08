@@ -8,4 +8,5 @@ import "go.laravel.com/db"
 var All = []db.Migration{
 	{Name: "2026_12_07_120000_create_scores_table", Run: createScoresTable},
 	{Name: "2026_12_07_170000_replace_scores_with_battles", Run: replaceScoresWithBattles},
+	{Name: "2026_12_07_230000_add_arena_to_battles_table", Run: addArenaToBattlesTable},
 }

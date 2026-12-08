@@ -94,8 +94,8 @@ func (a *Arena) Serve(ctx context.Context, conn *websocket.Conn) error {
 	conn.SetReadLimit(maxMessageBytes)
 
 	v := &viewer{wake: make(chan struct{}, 1)}
-	v.view.Store(&View{X: a.world.Width/2 - startViewW/2, Y: a.world.Height/2 - startViewH/2, W: startViewW, H: startViewH})
 	a.mu.Lock()
+	v.view.Store(&View{X: a.world.Width/2 - startViewW/2, Y: a.world.Height/2 - startViewH/2, W: startViewW, H: startViewH})
 	a.viewers[v] = struct{}{}
 	a.mu.Unlock()
 	defer func() {
@@ -164,7 +164,11 @@ func (a *Arena) stream(ctx context.Context, conn *websocket.Conn, v *viewer) {
 	s.deadline.Stop()
 	defer s.deadline.Stop()
 
-	if a.writeJSON(s, Welcome{Type: "welcome", Protocol: ProtocolVersion, Server: FactionGopherz, Arena: a.world.Arena}) != nil {
+	// The step swaps the map at the hour, so the arena's name is read under the lock.
+	a.mu.RLock()
+	name := a.world.Arena
+	a.mu.RUnlock()
+	if a.writeJSON(s, Welcome{Type: "welcome", Protocol: ProtocolVersion, Server: FactionGopherz, Arena: name}) != nil {
 		return
 	}
 

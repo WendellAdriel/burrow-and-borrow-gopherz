@@ -151,7 +151,7 @@ func (a *Arena) ours() Battle {
 	ours := a.battle.totals
 	ours.Alive = a.alive()
 	b := Battle{
-		ID: a.battle.id, Arena: a.world.Arena, StartedAt: a.battle.startedAtText(), EndsAt: a.battle.endsAtText(),
+		ID: a.battle.id, Arena: a.world.Arena, Sandstorm: a.sandstorm(), StartedAt: a.battle.startedAtText(), EndsAt: a.battle.endsAtText(),
 		LinkUp: a.linked(), Viewers: len(a.viewers),
 		LeadChanges: a.battle.lead.Changes, BiggestLead: a.battle.lead.Biggest,
 		Factions: map[Faction]Totals{FactionGopherz: ours, FactionCrustaceanz: {}},

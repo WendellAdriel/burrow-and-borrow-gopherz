@@ -42,7 +42,7 @@ func (w *war) Resume(r arena.Record) bool {
 
 func record(id int64, gopherz, crustaceanz int, finished bool) arena.Record {
 	return arena.Record{
-		Stats: arena.Battle{ID: id, Factions: map[arena.Faction]arena.Totals{
+		Stats: arena.Battle{ID: id, Arena: arena.ArenaFor(id), Factions: map[arena.Faction]arena.Totals{
 			arena.FactionGopherz: {Kills: gopherz}, arena.FactionCrustaceanz: {Kills: crustaceanz},
 		}},
 		Timeline:    []arena.Point{{Minute: 0}, {Minute: 1}},
@@ -122,4 +122,31 @@ func TestOnBootTheRunningBattleResumesAndAnEarlierOneIsClosed(t *testing.T) {
 		t.Fatalf("resumed %+v, want the saved checkpoint of the running hour", booted.resumed)
 	}
 	client.AssertDatabaseHas("battles", db.Values{"id": hour, "status": "finished", "partial": true, "winner": "crustaceanz"})
+}
+
+func TestTheHistoryShowsEachBattlesArenaAndTheRecordOnEveryArena(t *testing.T) {
+	client := withDatabase(t)
+	// From 16:00 the hours fight on snow, swamp, ruins, forest, desert, then snow again.
+	w := &war{id: hour + 6*3600, records: []arena.Record{
+		record(hour, 5, 2, true), record(hour+3600, 1, 4, true), record(hour+2*3600, 3, 3, true),
+		record(hour+3*3600, 0, 1, true), record(hour+4*3600, 2, 0, true), record(hour+5*3600, 0, 6, true),
+		record(hour+6*3600, 9, 0, false),
+	}}
+	if err := battles.New().Save(client.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+
+	client.AssertDatabaseHas("battles", db.Values{"id": hour + 3600, "arena": "swamp"})
+	client.Get("/battles").
+		AssertOK().
+		AssertJSONPath("battles.0.arena", "snow").
+		AssertJSONPath("battles.3.arena", "ruins").
+		AssertJSONPath("arenas.snow.gopherz", 1).
+		AssertJSONPath("arenas.snow.crustaceanz", 1).
+		AssertJSONPath("arenas.ruins.draws", 1).
+		AssertJSONPath("arenas.forest.crustaceanz", 1).
+		AssertJSONPath("arenas.desert.gopherz", 1).
+		AssertJSONPath("arenas.swamp.crustaceanz", 1).
+		AssertJSONPath("arenas.swamp.gopherz", 0)
+	client.Get(fmt.Sprint("/battles/", hour+3600)).AssertJSONPath("arena", "swamp")
 }
